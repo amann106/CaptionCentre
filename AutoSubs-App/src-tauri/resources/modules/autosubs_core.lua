@@ -58,7 +58,7 @@ local AUTOSUBS_BIN = caption_style.BIN_NAME
 local MEDIA_POOL_UNAVAILABLE = "Resolve media pool is not available"
 -- Every render job we queue is named with this prefix, and leftover jobs are
 -- only ever cleaned up by it, so it must stay unique to this app.
-local EXPORT_JOB_PREFIX = "autosubs-exported-audio-"
+local EXPORT_JOB_PREFIX = "captioncentre-exported-audio-"
 -- Default caption template import, tracked per project (refresh_project
 -- resets it on a project switch). While the template is still missing the
 -- import is retried on later requests, but at most
@@ -315,7 +315,7 @@ end
 local function find_template_item(folder, templateName)
     local template, sourceBin
     templateName = resolve_template_name(templateName)
-    -- The bundled animated template is versioned ("AutoSubs Caption <date>"),
+    -- The bundled animated template is versioned ("CaptionCentre Caption <version>"),
     -- so an older caption-bin.drb or a version skew between builds must still
     -- match. Any other name is compared exactly.
     local wantsAnimated = caption_style.is_autosubs_template(templateName)
@@ -353,7 +353,7 @@ local function delete_obsolete_caption_templates(autosubsFolder, currentTemplate
         return mediaPool:DeleteClips(obsoleteTemplates)
     end)
     if not deleted or not deleteResult then
-        print("Failed to delete obsolete AutoSubs caption templates")
+        print("Failed to delete obsolete CaptionCentre caption templates")
     end
 end
 
@@ -514,7 +514,7 @@ local function ensure_default_template(rootFolder)
     end
     state.lastError = string.format("%s (import attempt %d of %d)",
         tostring(importErr or "unknown error"), state.attempts, TEMPLATE_IMPORT_MAX_ATTEMPTS)
-    print("[AutoSubs] Default caption template import failed: " .. state.lastError)
+    print("[CaptionCentre] Default caption template import failed: " .. state.lastError)
     return nil, state.lastError
 end
 
@@ -570,7 +570,7 @@ get_templates = function(force)
         if clipName == nil then
             return
         end
-        -- Any versioned "AutoSubs Caption <version>" clip (and legacy
+        -- Any versioned "CaptionCentre Caption <version>" clip (and legacy
         -- unversioned copies) collapse into a single user-facing entry.
         if caption_style.is_autosubs_template(clipName) then
             hasAnimated = true
@@ -702,7 +702,7 @@ local function restore_user_state()
                 ok = pcall(timeline.ClearMarkInOut, timeline, markType)
             end
             if not ok then
-                print("[AutoSubs] restore_user_state: could not restore " .. markType .. " markers")
+                print("[CaptionCentre] restore_user_state: could not restore " .. markType .. " markers")
             end
         end
     end
@@ -716,7 +716,7 @@ end
 local function snapshot_render_state()
     local snap = { presetName = nil, formatCodec = nil, renderMode = nil }
     pcall(function()
-        local name = "AutoSubs-Backup-" .. os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(math.random(1000, 9999))
+        local name = "CaptionCentre-Backup-" .. os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(math.random(1000, 9999))
         if project:SaveAsNewRenderPreset(name) then
             snap.presetName = name
         end
@@ -841,22 +841,22 @@ local function configure_wav_output()
             local settings = { AudioFormat = audioFormat }
             if codec ~= nil then settings.AudioCodec = codec end
             if apply_render_settings(settings) then
-                print("[AutoSubs] Audio export format: " .. tostring(audioFormat) ..
+                print("[CaptionCentre] Audio export format: " .. tostring(audioFormat) ..
                     (codec and (" / " .. tostring(codec)) or ""))
                 return true
             end
         end
-        print("[AutoSubs] Resolve rejected AudioFormat '" .. tostring(wavExt) .. "' / '" ..
+        print("[CaptionCentre] Resolve rejected AudioFormat '" .. tostring(wavExt) .. "' / '" ..
             tostring(wavFormat) .. "'")
     else
-        print("[AutoSubs] Resolve did not list a WAV audio render format")
+        print("[CaptionCentre] Resolve did not list a WAV audio render format")
     end
 
     local ok, fmtErr = pcall(function()
         return project:SetCurrentRenderFormatAndCodec('wav', 'LinearPCM')
     end)
     if not ok or fmtErr == false then
-        print("[AutoSubs] Failed to set WAV render format: " .. tostring(fmtErr))
+        print("[CaptionCentre] Failed to set WAV render format: " .. tostring(fmtErr))
         return false
     end
     return true
@@ -873,14 +873,14 @@ local function render_job_progress(jobId)
     return pct
 end
 
--- A queued-but-dead render job (e.g. a leftover AutoSubs job stuck in 'Ready')
+-- A queued-but-dead render job (e.g. a leftover CaptionCentre job stuck in 'Ready')
 -- can leave IsRenderingInProgress() reporting true forever, blocking every
--- later export. Delete leftover AutoSubs jobs — identified by their unique
+-- later export. Delete leftover CaptionCentre jobs — identified by their unique
 -- export name prefix — so a genuine external render still blocks but a zombie
 -- of ours does not. Never touches the job tracked by the active export.
 --
 -- only_stalled: when Resolve reports a render in progress, only drop jobs
--- whose completion percentage is provably not advancing — an AutoSubs render
+-- whose completion percentage is provably not advancing — a CaptionCentre render
 -- still running after its bridge state was lost must not be deleted mid-flight.
 local function remove_stale_export_jobs(only_stalled)
     local jobs = nil
@@ -903,7 +903,7 @@ local function remove_stale_export_jobs(only_stalled)
                     removable = first ~= nil and first == second
                 end
                 if removable then
-                    print("[AutoSubs] Removing stale render job " .. tostring(id) .. " (" .. name .. ")")
+                    print("[CaptionCentre] Removing stale render job " .. tostring(id) .. " (" .. name .. ")")
                     pcall(function() project:DeleteRenderJob(id) end)
                 end
             end
@@ -1032,7 +1032,7 @@ function GetExportProgress()
                 and (completionPercentage == nil or completionPercentage == 0)
                 and not currentExportJob.restartAttempted then
                 currentExportJob.restartAttempted = true
-                print("[AutoSubs] Render job never started; attempting one restart")
+                print("[CaptionCentre] Render job never started; attempting one restart")
                 local restartOk, restarted = pcall(start_render_job, currentExportJob.pid)
                 if restartOk and restarted ~= false then
                     return {
@@ -1062,7 +1062,7 @@ function GetExportProgress()
             end
 
             if detail then
-                print("[AutoSubs] Export did not complete successfully: " .. detail)
+                print("[CaptionCentre] Export did not complete successfully: " .. detail)
                 return {
                     active = false,
                     progress = currentExportJob.progress,
@@ -1267,7 +1267,7 @@ end
 -- positional argument.
 function ExportAudio(req)
     local outputDir, inputTracks, exportRange = req.outputDir, req.inputTracks, req.exportRange
-    -- Drop leftover AutoSubs render jobs from earlier exports so the Deliver
+    -- Drop leftover CaptionCentre render jobs from earlier exports so the Deliver
     -- queue stays clean. With nothing rendering this is unconditionally safe;
     -- a queued-but-dead one can also leave IsRenderingInProgress() stuck true.
     if not project:IsRenderingInProgress() then
@@ -1336,7 +1336,7 @@ function ExportAudio(req)
             rangeStart, rangeEnd = inPt, outPt
         else
             -- GetMarkInOut() requires Resolve 20+, fall back to current In/Out points
-            print("[AutoSubs] No markers found — using current In/Out points")
+            print("[CaptionCentre] No markers found — using current In/Out points")
         end
     else
         rangeStart = timeline:GetStartFrame()
@@ -1352,13 +1352,13 @@ function ExportAudio(req)
     if rangeStart then
         local exportStart, exportEnd = get_clip_boundaries(timeline, selected, rangeStart, rangeEnd)
         if exportStart == nil or exportEnd == nil then
-            print("[AutoSubs] No clips found in export range — falling back to full region " ..
+            print("[CaptionCentre] No clips found in export range — falling back to full region " ..
                 tostring(rangeStart) .. " - " .. tostring(rangeEnd))
             exportStart = rangeStart
             exportEnd = rangeEnd
         end
         marks = { MarkIn = exportStart, MarkOut = math.max(exportStart, exportEnd) }
-        print("[AutoSubs] Export range: " .. tostring(marks.MarkIn) .. " - " .. tostring(marks.MarkOut))
+        print("[CaptionCentre] Export range: " .. tostring(marks.MarkIn) .. " - " .. tostring(marks.MarkOut))
     end
 
     -- Capture markers before the Deliver switch clobbers them.
@@ -1392,7 +1392,7 @@ function ExportAudio(req)
         -- 0 individual clips, 1 single clip).
         local modeOk, modeSet = pcall(function() return project:SetCurrentRenderMode(1) end)
         if not modeOk or modeSet == false then
-            print("[AutoSubs] Could not switch the Deliver page to single clip render mode")
+            print("[CaptionCentre] Could not switch the Deliver page to single clip render mode")
         end
 
         -- Output location, audio-only export and range: without these the job
@@ -1422,14 +1422,14 @@ function ExportAudio(req)
         end
 
         if not presetLoaded then
-            print("[AutoSubs] 'Audio Only' render preset not found; configuring WAV output directly")
+            print("[CaptionCentre] 'Audio Only' render preset not found; configuring WAV output directly")
             configure_wav_output()
         end
 
         -- Quality: best effort, the codec may fix its own bit depth.
         local qualityOk = apply_render_settings({ AudioBitDepth = 24, AudioSampleRate = 44100 })
         if not qualityOk then
-            print("[AutoSubs] Resolve kept its own audio bit depth / sample rate for the export")
+            print("[CaptionCentre] Resolve kept its own audio bit depth / sample rate for the export")
         end
 
         -- AddRenderJob() returns the new job's id, or "" when Resolve could
@@ -1447,7 +1447,7 @@ function ExportAudio(req)
         if not started then
             -- Resolve occasionally refuses the start while the Deliver page is
             -- still settling after the preset switch; try once more.
-            print("[AutoSubs] StartRendering returned false; retrying once")
+            print("[CaptionCentre] StartRendering returned false; retrying once")
             bmd.wait(0.5)
             started = start_render_job(pid)
         end
@@ -1470,13 +1470,13 @@ function ExportAudio(req)
                 end
             end
             if not jobInfo then
-                print("[AutoSubs] Render job PID is not visible in the job list yet: " .. tostring(pid))
+                print("[CaptionCentre] Render job PID is not visible in the job list yet: " .. tostring(pid))
             end
         end
 
         -- Fallback so a missing or empty job list doesn't crash the server.
         if not jobInfo then
-            print("[AutoSubs] GetRenderJobList did not return job info for PID " ..
+            print("[CaptionCentre] GetRenderJobList did not return job info for PID " ..
             tostring(pid) .. ", using configured render settings")
             jobInfo = {
                 TargetDir = outputDir,
@@ -1518,7 +1518,7 @@ function ExportAudio(req)
         cleanup_render_job()
         currentExportJob.active = false
         local detail = tostring(err or "unknown error")
-        print("[AutoSubs] ExportAudio failed to start: " .. detail)
+        print("[CaptionCentre] ExportAudio failed to start: " .. detail)
         return {
             error = true,
             message = "Failed to start audio export",
@@ -1752,12 +1752,12 @@ local function apply_conflict_mode(timeline, subtitles, trackIndex, conflictMode
             if hasConflict then
                 trackIndex = timeline:GetTrackCount("video") + 1
                 timeline:AddTrack("video")
-                print("[AutoSubs] Created new track: " .. trackIndex)
+                print("[CaptionCentre] Created new track: " .. trackIndex)
             else
-                print("[AutoSubs] No conflicts on track " .. trackIndex .. ", using existing track")
+                print("[CaptionCentre] No conflicts on track " .. trackIndex .. ", using existing track")
             end
         else
-            print("[AutoSubs] Track " .. trackIndex .. " is empty, using existing track")
+            print("[CaptionCentre] Track " .. trackIndex .. " is empty, using existing track")
         end
         return trackIndex, subtitles, nil
     end
@@ -1780,7 +1780,7 @@ local function apply_conflict_mode(timeline, subtitles, trackIndex, conflictMode
             for _, clip in ipairs(clipsToDelete) do
                 timeline:DeleteClips({ clip }, false)
             end
-            print("[AutoSubs] Deleted " .. #clipsToDelete .. " conflicting clips")
+            print("[CaptionCentre] Deleted " .. #clipsToDelete .. " conflicting clips")
         end
 
         return trackIndex, subtitles, nil
@@ -1809,11 +1809,11 @@ local function apply_conflict_mode(timeline, subtitles, trackIndex, conflictMode
                 end
             end
 
-            print("[AutoSubs] Skipped " .. (#subtitles - #filteredSubtitles) .. " conflicting subtitles")
+            print("[CaptionCentre] Skipped " .. (#subtitles - #filteredSubtitles) .. " conflicting subtitles")
             subtitles = filteredSubtitles
 
             if #subtitles == 0 then
-                print("[AutoSubs] All subtitles skipped due to conflicts")
+                print("[CaptionCentre] All subtitles skipped due to conflicts")
                 return trackIndex, subtitles,
                     { success = true, message = "All subtitles skipped due to existing content", added = 0 }
             end
@@ -1867,9 +1867,9 @@ local function get_speaker_from_id(speakers, id, speakerIndexById)
 end
 
 local function tag_subtitle_tool(tool, transcriptId, segmentIndex, speakerId)
-    tool:SetData("AutoSubsTranscriptId", tostring(transcriptId))
-    tool:SetData("AutoSubsSegmentIndex", segmentIndex)
-    tool:SetData("AutoSubsSpeakerId", speakerId ~= nil and tostring(speakerId) or "")
+    tool:SetData("CaptionCentreTranscriptId", tostring(transcriptId))
+    tool:SetData("CaptionCentreSegmentIndex", segmentIndex)
+    tool:SetData("CaptionCentreSpeakerId", speakerId ~= nil and tostring(speakerId) or "")
 end
 
 local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpeakerId)
@@ -1905,16 +1905,16 @@ local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpea
                 local comp = timelineItem:GetFusionCompByIndex(1)
                 if not comp then return end
 
-                local autosubsTool = comp:FindTool("AutoSubs")
+                local autosubsTool = comp:FindTool(caption_style.TOOL_NAME)
                 local template = comp:FindTool("Template") or comp:FindToolByID("TextPlus")
                 local styleTool = autosubsTool or template
                 if not styleTool then return end
 
-                local taggedTranscript = styleTool:GetData("AutoSubsTranscriptId")
-                local segmentIndex = tonumber(styleTool:GetData("AutoSubsSegmentIndex"))
-                local speakerId = styleTool:GetData("AutoSubsSpeakerId")
+                local taggedTranscript = styleTool:GetData("CaptionCentreTranscriptId")
+                local segmentIndex = tonumber(styleTool:GetData("CaptionCentreSegmentIndex"))
+                local speakerId = styleTool:GetData("CaptionCentreSpeakerId")
 
-                -- Migrate legacy AutoSubs Caption clips conservatively: require
+                -- Migrate untagged CaptionCentre Caption clips conservatively: require
                 -- the named macro, matching start frame, and matching text.
                 if (taggedTranscript == nil or taggedTranscript == "") and autosubsTool and template then
                     local itemFrame = math.floor(tonumber(timelineItem:GetStart()) + 0.5)
@@ -1949,7 +1949,7 @@ local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpea
             end)
             if not ok then
                 stats.failed = stats.failed + 1
-                print("[AutoSubs] Failed to inspect timeline clip for batch styling: " .. tostring(err))
+                print("[CaptionCentre] Failed to inspect timeline clip for batch styling: " .. tostring(err))
             end
         end
     end
@@ -1987,7 +1987,7 @@ local function build_clip_list(subtitles, speakers, speakersExist, trackIndex, t
     for i, subtitle in ipairs(subtitles) do
         -- Skip malformed segments (nil start/end) instead of crashing in to_frames().
         if subtitle["start"] == nil or subtitle["end"] == nil then
-            print(string.format("[AutoSubs] Skipping subtitle #%d with missing start/end time (start=%s, end=%s)",
+            print(string.format("[CaptionCentre] Skipping subtitle #%d with missing start/end time (start=%s, end=%s)",
                 i, tostring(subtitle["start"]), tostring(subtitle["end"])))
             goto continue
         end
@@ -2054,7 +2054,7 @@ local function build_clip_list(subtitles, speakers, speakersExist, trackIndex, t
     end
 
     if skippedBounds > 0 then
-        print(string.format("[AutoSubs] Skipped %d subtitle(s) that fall outside the timeline's range",
+        print(string.format("[CaptionCentre] Skipped %d subtitle(s) that fall outside the timeline's range",
             skippedBounds))
     end
 
@@ -2130,15 +2130,15 @@ local function apply_subtitle_text(timelineItems, clipCount, subtitles, clipSubt
 
     if noFusionComp > 0 then
         print(string.format(
-            "[AutoSubs] %d of %d subtitle clips had no Fusion composition (GetFusionCompCount returned nil). Resolve either refused to place those clips or the template is incompatible with this Resolve version.",
+            "[CaptionCentre] %d of %d subtitle clips had no Fusion composition (GetFusionCompCount returned nil). Resolve either refused to place those clips or the template is incompatible with this Resolve version.",
             noFusionComp, clipCount))
     end
     if failed > 0 then
-        print(string.format("[AutoSubs] Failed to place %d of %d subtitles. First error: %s",
+        print(string.format("[CaptionCentre] Failed to place %d of %d subtitles. First error: %s",
             failed, clipCount, tostring(firstError)))
     end
 
-    print(string.format("[AutoSubs] Applied subtitle text to %d clips in %.3f seconds.", clipCount - failed,
+    print(string.format("[CaptionCentre] Applied subtitle text to %d clips in %.3f seconds.", clipCount - failed,
         os.clock() - startTime))
 
     return { failed = failed, total = clipCount, firstError = firstError, noFusionComp = noFusionComp }
@@ -2146,7 +2146,7 @@ end
 
 -- Add subtitles to the timeline using the specified template
 -- conflictMode: "replace" (delete existing), "skip" (write around conflicts), "new_track" (use new track), nil (default/old behavior)
--- presetSettings: optional opaque table of AutoSubs Caption macro input values
+-- presetSettings: optional opaque table of CaptionCentre Caption macro input values
 -- (captured via OpenPresetEdit/SavePresetEdit). Ignored for non-animated templates.
 function AddSubtitles(req)
     local filePath, trackIndex, templateName = req.filePath, req.trackIndex, req.templateName
@@ -2237,7 +2237,7 @@ function AddSubtitles(req)
                     if isLocked then
                         pcall(timeline.SetTrackLock, timeline, "video", ti, false)
                         lockedTracks[ti] = true
-                        print("[AutoSubs] Temporarily unlocked video track " .. ti .. " for placement")
+                        print("[CaptionCentre] Temporarily unlocked video track " .. ti .. " for placement")
                     end
                 end
             end
@@ -2251,9 +2251,9 @@ function AddSubtitles(req)
             -- the good ones still land; dead handles are retried below.
             if not appendOk or type(timelineItems) ~= "table" or #timelineItems == 0 then
                 if not appendOk then
-                    print("[AutoSubs] Batch AppendToTimeline failed: " .. tostring(timelineItems))
+                    print("[CaptionCentre] Batch AppendToTimeline failed: " .. tostring(timelineItems))
                 else
-                    print("[AutoSubs] Batch AppendToTimeline returned no items; retrying per clip")
+                    print("[CaptionCentre] Batch AppendToTimeline returned no items; retrying per clip")
                 end
                 timelineItems = {}
                 for i, clip in ipairs(clipList) do
@@ -2268,7 +2268,7 @@ function AddSubtitles(req)
 
             for ti in pairs(lockedTracks) do
                 pcall(timeline.SetTrackLock, timeline, "video", ti, true)
-                print("[AutoSubs] Re-locked video track " .. ti)
+                print("[CaptionCentre] Re-locked video track " .. ti)
             end
 
             local anyPlaced = false
@@ -2317,7 +2317,7 @@ function AddSubtitles(req)
             end
             if #deadIndices > 0 then
                 print(string.format(
-                    "[AutoSubs] %d of %d appended clips are dead handles (blocked append), retrying on fresh video tracks",
+                    "[CaptionCentre] %d of %d appended clips are dead handles (blocked append), retrying on fresh video tracks",
                     #deadIndices, #clipList))
                 -- Each source track gets its own fresh retry track so retries
                 -- preserve speaker-track separation instead of folding every
@@ -2358,7 +2358,7 @@ function AddSubtitles(req)
                             retryTrack = nil
                         end
                         if not placed then
-                            print("[AutoSubs] Clip " .. i .. " could not be placed even on fresh tracks")
+                            print("[CaptionCentre] Clip " .. i .. " could not be placed even on fresh tracks")
                         end
                     end
                 end
@@ -2375,7 +2375,7 @@ function AddSubtitles(req)
                     end
                 end
                 if recovered > 0 then
-                    print(string.format("[AutoSubs] Recovered %d of %d blocked clips onto fresh video tracks",
+                    print(string.format("[CaptionCentre] Recovered %d of %d blocked clips onto fresh video tracks",
                         recovered, #deadIndices))
                 end
             end
@@ -2607,7 +2607,7 @@ end
 -- Resolve.
 local function extract_frame(timeline, timelineItem, exportDir)
     local function debug_log(message)
-        print("[AutoSubs] " .. os.date("%H:%M:%S") .. " " .. tostring(message))
+        print("[CaptionCentre] " .. os.date("%H:%M:%S") .. " " .. tostring(message))
     end
 
     debug_log("enter")
@@ -2683,11 +2683,11 @@ local function extract_frame(timeline, timelineItem, exportDir)
         local message = "could not re-enable video track(s) " .. table.concat(stuck, ", ")
             .. "; turn them back on in the timeline"
         if not ok then message = tostring(err) .. "; " .. message end
-        print("[AutoSubs] extract_frame: " .. message)
+        print("[CaptionCentre] extract_frame: " .. message)
         return "", message
     end
     if not ok then
-        print("[AutoSubs] extract_frame failed: " .. tostring(err))
+        print("[CaptionCentre] extract_frame failed: " .. tostring(err))
         return "", tostring(err)
     end
     return outputPath
@@ -2695,7 +2695,7 @@ end
 
 -- place example subtitle on timeline with theme and export frame
 -- `language` (optional): ISO code of the transcript this preview represents,
--- used for language-aware font fallback on the AutoSubs Caption macro.
+-- used for language-aware font fallback on the CaptionCentre Caption macro.
 function GeneratePreview(req)
     local speaker, templateName = req.speaker, req.templateName
     local presetSettings, exportDir, language = req.presetSettings, req.exportDir, req.language
@@ -2812,7 +2812,7 @@ end
 -- ---------------------------------------------------------------------------
 -- Caption-preset editing
 --
--- The AutoSubs animated caption macro exposes two helper scripts via
+-- The CaptionCentre animated caption macro exposes two helper scripts via
 -- `tool:GetData("GetInputValues")` and `tool:GetData("SetInputValues")`. We
 -- use these to let the user tweak preset parameters in Resolve's Fusion
 -- inspector and round-trip those values back into a JSON preset we store in
@@ -2832,18 +2832,18 @@ end
 -- ---------------------------------------------------------------------------
 
 -- Name given to the temporary track, so teardown can find it again by identity.
-local PRESET_EDIT_TRACK_NAME = "AutoSubs Preview"
+local PRESET_EDIT_TRACK_NAME = "CaptionCentre Preview"
 
 -- Stamped on the preview clip as a marker. The track name on its own is not
--- proof of ownership -- a user is free to have a track called "AutoSubs
+-- proof of ownership -- a user is free to have a track called "CaptionCentre
 -- Preview" -- and cleanup deletes whole tracks, so every clip has to say it is
 -- ours before anything is removed.
-local PRESET_EDIT_MARKER = "AutoSubsPresetEdit"
+local PRESET_EDIT_MARKER = "CaptionCentrePresetEdit"
 
 local function mark_preset_edit_item(timelineItem)
     pcall(function()
         timelineItem:AddMarker(0, "Blue", PRESET_EDIT_TRACK_NAME,
-            "Temporary AutoSubs preset preview clip", 1, PRESET_EDIT_MARKER)
+            "Temporary CaptionCentre preset preview clip", 1, PRESET_EDIT_MARKER)
     end)
 end
 
@@ -2961,7 +2961,7 @@ local function sweep_orphan_preset_edit_track(timeline)
     if presetEditSession ~= nil then return end
     local trackIndex = find_preset_edit_track(timeline)
     if not trackIndex then return end
-    print("[AutoSubs] Removing stranded '" .. PRESET_EDIT_TRACK_NAME .. "' track")
+    print("[CaptionCentre] Removing stranded '" .. PRESET_EDIT_TRACK_NAME .. "' track")
     pcall(function()
         local items = timeline:GetItemListInTrack("video", trackIndex)
         if items and #items > 0 then
@@ -3052,7 +3052,7 @@ function OpenPresetEdit(req)
         end
 
         local comp = timelineItem:GetFusionCompByIndex(1)
-        local tool = comp and comp:FindTool("AutoSubs")
+        local tool = comp and comp:FindTool(caption_style.TOOL_NAME)
 
         -- Seed with the preset's current look so editing starts from it
         -- rather than from the macro defaults. caption_style owns reading and
@@ -3094,7 +3094,7 @@ function SavePresetEdit(req)
     local tool = presetEditSession.tool
     if not tool then
         teardown_preset_edit_session()
-        return { error = "AutoSubs tool not found in the preview composition" }
+        return { error = "CaptionCentre tool not found in the preview composition" }
     end
 
     local settings = nil
@@ -3131,7 +3131,7 @@ function SavePresetEdit(req)
             previewError = tostring(result)
         end
         if previewError then
-            print("[AutoSubs] Preset preview render failed: " .. tostring(previewError))
+            print("[CaptionCentre] Preset preview render failed: " .. tostring(previewError))
         end
     end
 

@@ -1,7 +1,7 @@
--- Language-aware font fallback for the AutoSubs Caption macro.
+-- Language-aware font fallback for the CaptionCentre Caption macro.
 --
 -- Why this exists:
---   The AutoSubs Caption macro ships with "Arial Rounded MT Bold" as its
+--   The CaptionCentre Caption macro ships with "Arial Rounded MT Bold" as its
 --   default font. That font does not include glyphs for many scripts
 --   (Japanese, Korean, Chinese, Arabic, Hebrew, Thai, Devanagari, ...), so
 --   non-Latin transcripts render as tofu/question marks in Resolve. This

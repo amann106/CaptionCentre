@@ -1,6 +1,6 @@
 {
 	Tools = ordered() {
-		AutoSubs = MacroOperator {
+		CaptionCentre = MacroOperator {
 			CtrlWZoom = false,
 			ViewInfo = GroupInfo { Pos = { 249.287, 50.4162 } },
 			CustomData = {
@@ -16,7 +16,7 @@
 						local output = follower and follower.DelayByCharacterPosition:GetConnectedOutput()
 						spline = output and output:GetTool()
 						if not spline then
-							error("AutoSubs: word timing spline not found (Follower1.DelayByCharacterPosition)")
+							error("CaptionCentre: word timing spline not found (Follower1.DelayByCharacterPosition)")
 						end
 						return spline
 					end
@@ -633,7 +633,7 @@
 
 						local wordTiming = tool:GetData("WordTiming")
 						if not wordTiming or #wordTiming == 0 then
-							print("[AutoSubs] No word timing data found. Please transcribe or add text first.")
+							print("[CaptionCentre] No word timing data found. Please transcribe or add text first.")
 							return
 						end
 
@@ -646,16 +646,16 @@
 						tool:SetData("WordTiming", wordTiming)
 
 						-- Clear existing markers
-						while item:DeleteMarkerByCustomData("AutoSubs") do end
+						while item:DeleteMarkerByCustomData("CaptionCentre") do end
 
-						print("[AutoSubs] Generating markers for " .. #wordTiming .. " words.")
+						print("[CaptionCentre] Generating markers for " .. #wordTiming .. " words.")
 
 						local offset = comp:GetAttrs("COMPN_RenderStart")
 						for i, word in ipairs(wordTiming) do
 							if word.revealFrame then
 								-- Store the spoken end frame in the marker note so marker edits can
 								-- preserve the original word interval across round-trips.
-								item:AddMarker(word.revealFrame + offset, "Blue", "Word " .. i, tostring(word.endFrame), 1, "AutoSubs")
+								item:AddMarker(word.revealFrame + offset, "Blue", "Word " .. i, tostring(word.endFrame), 1, "CaptionCentre")
 							end
 						end
 					end
@@ -686,7 +686,7 @@
 						local markers = item:GetMarkers()
 						local markerFrames = {}
 						for frame, markerInfo in pairs(markers) do
-							if markerInfo["customData"] == "AutoSubs" then
+							if markerInfo["customData"] == "CaptionCentre" then
 								table.insert(markerFrames, {
 									frame = math.min(frame - offset, maxFrame),
 									storedEnd = tonumber(markerInfo["note"]) or nil,
@@ -760,7 +760,7 @@
 						loadstring(tool:GetData("ApplyWordTiming"))()(comp, tool, wordTiming)
 
 						-- Clean up markers
-						while item:DeleteMarkerByCustomData("AutoSubs") do end
+						while item:DeleteMarkerByCustomData("CaptionCentre") do end
 					end
 				]],
 				GetTimelineItem = [[
@@ -2265,7 +2265,7 @@
 				},
 			},
 		},
-		-- Needs to be placed outside of the AutoSubs tool list.
+		-- Needs to be placed outside of the CaptionCentre tool list.
 		-- Otherwise the macro will break when Resolve is restarted (not sure why)
 		Follower1DelaybyCharacterPosition = BezierSpline {
 			SplineColor = { Red = 33, Green = 7, Blue = 252 },

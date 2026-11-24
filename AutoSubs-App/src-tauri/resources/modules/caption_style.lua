@@ -1,7 +1,7 @@
 --[[
     Caption styling: everything that differs between the two kinds of caption.
 
-    AutoSubs ships a Fusion macro that animates each word, and also supports any
+    CaptionCentre ships a Fusion macro that animates each word, and also supports any
     Text+ or Fusion title already in the user's media pool. Placing subtitles,
     restyling clips already on the timeline and rendering a preview thumbnail
     all have to handle both, and all three used to carry their own copy of the
@@ -14,15 +14,20 @@
 
 local caption_style = {}
 
---- Name of the macro's root tool inside a caption comp.
-local AUTOSUBS_TOOL = "AutoSubs"
+--- Name of the macro's root tool inside a caption comp. Distinct from the
+--- official AutoSubs macro ("AutoSubs") so neither app touches the other's
+--- captions; it must match the MacroOperator name in
+--- Resolve-Integration/autosubs-macro.setting.
+local AUTOSUBS_TOOL = "CaptionCentre"
+caption_style.TOOL_NAME = AUTOSUBS_TOOL
 
 --- What the bundled caption template is called in the media pool and in the UI.
---- The clip itself is versioned ("AutoSubs Caption 2026-01-01") so an upgrade
---- can sit alongside the old one, but everything outside this module deals in
---- the plain display name.
-caption_style.DISPLAY_NAME = "AutoSubs Caption"
-caption_style.BIN_NAME = "AutoSubs"
+--- The clip itself is versioned ("CaptionCentre Caption cc-2026-11-24") so an
+--- upgrade can sit alongside the old one, but everything outside this module
+--- deals in the plain display name. caption-bin.drb holds that clip in a bin
+--- named BIN_NAME.
+caption_style.DISPLAY_NAME = "CaptionCentre Caption"
+caption_style.BIN_NAME = "CaptionCentre"
 
 --- The versioned clip name for the template this build ships.
 function caption_style.versioned_name(templateVersion)
@@ -71,7 +76,7 @@ end
 ---
 --- The macro's read and write helpers are Lua source carried in the comp's own
 --- tool data, so this cannot rest on the tool name alone: a third-party title
---- out of the user's media pool could call its root tool "AutoSubs" and have
+--- out of the user's media pool could call its root tool "CaptionCentre" and have
 --- that data compiled and run. Callers name the media pool template the clip
 --- came from, and only the bundled caption reaches the helper path.
 function caption_style.kind_of(comp, templateName)
@@ -202,7 +207,7 @@ function caption_style.apply(comp, opts)
 
     if opts.text ~= nil then
         if not template then
-            error("AutoSubs caption is missing its text tool")
+            error("CaptionCentre caption is missing its text tool")
         end
         local frameRate = tonumber(comp:GetPrefs("Comp.FrameFormat.Rate")) or 24
         -- WordTiming is turned into keyframes by the macro's ExecuteOnChange

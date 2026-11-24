@@ -13,9 +13,9 @@ local MODULES = (arg and arg[0] and arg[0]:match("(.*/)") or "./") .. "../src-ta
 loadstring = load -- Lua 5.3 compat for caption_style.write
 
 -- Versioned media pool name of the bundled caption template.
-local TEMPLATE_CLIP = "AutoSubs Caption 2026-09-17"
+local TEMPLATE_CLIP = "CaptionCentre Caption cc-2026-11-24"
 -- Media pool bin the template lives in.
-local TEMPLATE_BIN = "AutoSubs"
+local TEMPLATE_BIN = "CaptionCentre"
 
 -- ---------------------------------------------------------------------------
 -- Fusion comp / tool mocks (enough for caption_style.apply)
@@ -32,7 +32,7 @@ local function make_tool()
 end
 
 local function make_comp()
-    local comp = { tools = { AutoSubs = make_tool(), Template = make_tool() } }
+    local comp = { tools = { CaptionCentre = make_tool(), Template = make_tool() } }
     function comp:FindTool(name) return self.tools[name] end
     function comp:FindToolByID(id)
         if id == "TextPlus" then return self.tools.Template end
@@ -637,17 +637,30 @@ end
 -- E2: idle queue — a leftover AutoSubs job is swept before the new export.
 do
     local r = wire_render()
-    r:add_job({ JobId = "stale-1", OutputFilename = "autosubs-exported-audio-old.wav" })
+    r:add_job({ JobId = "stale-1", OutputFilename = "captioncentre-exported-audio-old.wav" })
     local res = run_export("stale queue entry swept when idle", r)
     check(res and res.started == true, "export started", tostring(res and res.error))
     check(has_value(r.deletedJobs, "stale-1"), "stale job deleted")
+end
+
+-- E2b: jobs of the official AutoSubs app (same Deliver queue, its own
+-- "autosubs-exported-audio-" prefix) and the user's own jobs are never ours
+-- to delete.
+do
+    local r = wire_render()
+    r:add_job({ JobId = "upstream-1", OutputFilename = "autosubs-exported-audio-old.wav" })
+    r:add_job({ JobId = "user-1", OutputFilename = "My Edit.mov" })
+    local res = run_export("other apps' jobs are left alone", r)
+    check(res and res.started == true, "export started", tostring(res and res.error))
+    check(not has_value(r.deletedJobs, "upstream-1"), "official AutoSubs job kept")
+    check(not has_value(r.deletedJobs, "user-1"), "user's job kept")
 end
 
 -- E3: busy queue — an AutoSubs render still making progress must survive the
 -- sweep, and the new export reports busy instead of stealing the renderer.
 do
     local r = wire_render()
-    r:add_job({ JobId = "live-1", OutputFilename = "autosubs-exported-audio-live.wav", live = true })
+    r:add_job({ JobId = "live-1", OutputFilename = "captioncentre-exported-audio-live.wav", live = true })
     r.rendering = true -- Resolve is mid-render
     local res = run_export("live render is not deleted; export reports busy", r)
     check(res and res.error == true, "busy error returned", tostring(res and res.started))
@@ -659,7 +672,7 @@ end
 -- can start once Resolve notices the queue is empty.
 do
     local r = wire_render()
-    r:add_job({ JobId = "zombie-1", OutputFilename = "autosubs-exported-audio-zombie.wav" })
+    r:add_job({ JobId = "zombie-1", OutputFilename = "captioncentre-exported-audio-zombie.wav" })
     r.rendering = true -- Resolve still reports busy because of the zombie
     -- deleting the zombie clears IsRenderingInProgress on the next check
     local orig_delete = project.DeleteRenderJob
@@ -747,7 +760,7 @@ do
     check(s.ExportVideo == false and s.ExportAudio == true, "ExportVideo=false, ExportAudio=true")
     check(s.SelectAllFrames == false, "SelectAllFrames off so MarkIn/MarkOut apply", tostring(s.SelectAllFrames))
     check(s.TargetDir == "/tmp/luatest/out", "TargetDir set", tostring(s.TargetDir))
-    check(type(s.CustomName) == "string" and s.CustomName:sub(1, #"autosubs-exported-audio-") == "autosubs-exported-audio-",
+    check(type(s.CustomName) == "string" and s.CustomName:sub(1, #"captioncentre-exported-audio-") == "captioncentre-exported-audio-",
         "CustomName carries the export prefix", tostring(s.CustomName))
     local badKey = nil
     for _, call in ipairs(r.settingsCalls) do
@@ -1176,8 +1189,8 @@ do
 
     local function check_marker_move(animation_mode, stored_end, expected_start, label)
         local markers = {
-            [110] = { customData = "AutoSubs", note = tostring(stored_end) },
-            [126] = { customData = "AutoSubs" },
+            [110] = { customData = "CaptionCentre", note = tostring(stored_end) },
+            [126] = { customData = "CaptionCentre" },
         }
         local item = {}
         function item:GetMarkers() return markers end
@@ -1223,6 +1236,23 @@ do
 
     check_marker_move(1, 38, 26, "marker move without lead-in")
     check_marker_move(2, 50, 38, "marker move with lead-in")
+end
+
+-- N1: the names the server looks for match the shipped macro, and none of
+-- them is the official AutoSubs app's.
+do
+    local caption_style = AutoSubs_require("caption_style")
+    local macro_file = assert(io.open("../Resolve-Integration/autosubs-macro.setting", "r"))
+    local macro_source = macro_file:read("*a")
+    macro_file:close()
+    check(macro_source:find("\t\t" .. caption_style.TOOL_NAME .. " = MacroOperator {", 1, true) ~= nil,
+        "macro root tool is named " .. caption_style.TOOL_NAME)
+    check(not macro_source:find("AutoSubs", 1, true), "macro no longer mentions AutoSubs")
+    check(caption_style.TOOL_NAME ~= "AutoSubs" and caption_style.BIN_NAME ~= "AutoSubs"
+        and caption_style.DISPLAY_NAME ~= "AutoSubs Caption", "names differ from upstream AutoSubs")
+    check(caption_style.is_autosubs_template(TEMPLATE_CLIP), "versioned clip name is recognised")
+    check(not caption_style.is_autosubs_template("AutoSubs Caption 2026-09-16"),
+        "upstream AutoSubs template is not treated as ours")
 end
 
 print(string.format("\n%d passed, %d failed", PASS, FAIL))
