@@ -248,6 +248,18 @@ local function open_comp_in_fusion(resolve_, item)
     return nil, nil, "the Fusion page did not show the clip's composition; refusing to paste into another comp"
 end
 
+local function tool_names(comp)
+    local names = {}
+    local ok, tools = pcall(function() return comp:GetToolList(false) end)
+    if ok and type(tools) == "table" then
+        for _, tool in pairs(tools) do
+            names[#names + 1] = tostring(tool.Name)
+        end
+    end
+    table.sort(names)
+    return names
+end
+
 local function clear_comp(comp)
     local ok, tools = pcall(function() return comp:GetToolList(false) end)
     if ok and type(tools) == "table" then
@@ -276,19 +288,42 @@ local function install_macro(resolve_, item)
         return nil, "could not remove the title's existing tools"
     end
 
-    local pasted = comp:Paste(MACRO)
-    if not pasted then
-        pasted = comp:Paste(bmd.readstring(MACRO))
+    local function paste()
+        local pasted = comp:Paste(MACRO)
+        if not pasted then
+            pasted = comp:Paste(bmd.readstring(MACRO))
+        end
+        return pasted
     end
-    if not pasted then
-        return nil, "Fusion rejected the macro paste"
+    -- On a freshly started Resolve (first Fusion page visit) Paste can report
+    -- success before the tools show up, so give them a few seconds.
+    local function wait_for_macro()
+        local deadline = os.time() + 5
+        repeat
+            local tool = comp:FindTool(TOOL_NAME)
+            if tool then return tool end
+            bmd.wait(0.25)
+        until os.time() > deadline
+        return nil
     end
 
-    local macroTool = comp:FindTool(TOOL_NAME)
+    if not paste() then
+        return nil, "Fusion rejected the macro paste"
+    end
+    local macroTool = wait_for_macro()
+    if not macroTool and #tool_names(comp) <= 1 then
+        -- Nothing but MediaOut1 arrived: the paste was dropped, so a second
+        -- one cannot clash with the first.
+        log("  The paste did not land; pasting again")
+        if paste() then
+            macroTool = wait_for_macro()
+        end
+    end
     local mediaOut = comp:FindTool("MediaOut1")
     if not macroTool or not mediaOut then
-        return nil, string.format("missing tools after the paste (%s=%s, MediaOut1=%s)",
-            TOOL_NAME, tostring(macroTool ~= nil), tostring(mediaOut ~= nil))
+        return nil, string.format("missing tools after the paste (%s=%s, MediaOut1=%s; comp has: %s)",
+            TOOL_NAME, tostring(macroTool ~= nil), tostring(mediaOut ~= nil),
+            table.concat(tool_names(comp), ", "))
     end
     -- A clash would have renamed the macro's inner Text+ tool, and the
     -- server finds the caption text by the name "Template".
