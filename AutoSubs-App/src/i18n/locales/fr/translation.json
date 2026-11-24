@@ -195,8 +195,9 @@
       "noLanguageFound": "Aucune langue trouvée.",
       "notListedHint": "Omni-ASR prend en charge plus de 1600 langues.",
       "useOmniAsr": "Utiliser Auto avec Omni-ASR",
-      "nativeTranslation": "Traduction native du modèle",
-      "googleTranslation": "Google Translate"
+      "nativeTranslation": "Hors ligne : traduit par le modèle vocal",
+      "googleTranslation": "En ligne : utilise Google Translate",
+      "onlineNote": "Nuage : en ligne, texte envoyé à Google Translate"
     },
     "rows": {
       "format": "Format",

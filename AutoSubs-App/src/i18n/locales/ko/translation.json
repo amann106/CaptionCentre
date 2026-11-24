@@ -71,8 +71,9 @@
       "searchTargetPlaceholder": "대상 언어 검색...",
       "source": "소스",
       "translate": "번역",
-      "nativeTranslation": "모델 내장 번역",
-      "googleTranslation": "Google 번역"
+      "nativeTranslation": "오프라인: 음성 모델이 번역",
+      "googleTranslation": "온라인: Google 번역 사용",
+      "onlineNote": "구름 아이콘: 온라인, 텍스트가 Google 번역으로 전송됨"
     },
     "mode": {
       "fileInput": "파일",

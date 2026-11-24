@@ -68,8 +68,9 @@
       "searchTargetPlaceholder": "ターゲット言語を検索...",
       "source": "ソース",
       "translate": "翻訳",
-      "nativeTranslation": "モデルネイティブ翻訳",
-      "googleTranslation": "Google翻訳"
+      "nativeTranslation": "オフライン：音声モデルが翻訳",
+      "googleTranslation": "オンライン：Google 翻訳を使用",
+      "onlineNote": "雲アイコン：オンライン。テキストを Google 翻訳に送信"
     },
     "fileDialog": {
       "mediaFiles": "メディアファイル (ffmpeg 対応)"
