@@ -7,18 +7,40 @@ io.stdout:setvbuf("no") -- so the harness sees prints even if it kills us
 
 local prefs = {}
 
+-- Behaviour measured on Resolve 21.2.0.6 (tools/bridge-probe):
+--   ReadLine returns the line WITH its "\n" (or "\r\n"), at most 65535 bytes
+--   per call (longer lines come back in 65535-byte pieces), nil at EOF.
+--   WriteLine appends "\n". Mode 3 truncates like mode 2 (no append).
+local READLINE_MAX = 65535
+
 local function open_file(_, path, mode)
-    local flag = (mode == 1 and "rb") or (mode == 3 and "ab") or "wb"
+    local flag = (mode == 1) and "rb" or "wb"
     local h = real_open(path, flag)
     if not h then
         return nil
     end
     local file = {}
     function file:ReadLine()
-        return h:read("*l")
+        local piece = {}
+        local n = 0
+        while n < READLINE_MAX do
+            local c = h:read(1)
+            if c == nil then
+                break
+            end
+            piece[#piece + 1] = c
+            n = n + 1
+            if c == "\n" then
+                break
+            end
+        end
+        if n == 0 then
+            return nil
+        end
+        return table.concat(piece)
     end
     function file:WriteLine(s)
-        h:write(s, "\r\n") -- Fusion on Windows writes CRLF; the app accepts both
+        h:write(s, "\n")
     end
     function file:Close()
         h:close()

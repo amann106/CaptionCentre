@@ -73,17 +73,29 @@ local function new_io(fu)
         if not f then
             return nil, "could not open " .. tostring(path)
         end
+        -- Measured on 21.2: ReadLine returns each line WITH its "\n" (or
+        -- "\r\n") and at most 65535 bytes per call, so a longer line arrives
+        -- in pieces. A piece without a trailing "\n" is joined to the next
+        -- one; only the file's last line may legitimately lack it.
         local lines = {}
         local ok, err = pcall(function()
+            local pending = {}
             while true do
-                local line = f:ReadLine()
-                if line == nil then
+                local piece = f:ReadLine()
+                if piece == nil then
                     break
                 end
-                -- Strip any line ending ReadLine leaves (LF, CR or CRLF) so
-                -- callers see bare lines. No message line ends in CR or LF.
-                line = line:gsub("[\r\n]+$", "")
-                lines[#lines + 1] = line
+                if piece:sub(-1) == "\n" then
+                    pending[#pending + 1] = piece
+                    local line = table.concat(pending):gsub("\r?\n$", "")
+                    lines[#lines + 1] = line
+                    pending = {}
+                else
+                    pending[#pending + 1] = piece
+                end
+            end
+            if #pending > 0 then
+                lines[#lines + 1] = table.concat(pending)
             end
         end)
         pcall(function() f:Close() end)

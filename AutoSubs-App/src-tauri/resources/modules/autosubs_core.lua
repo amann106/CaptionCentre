@@ -3,10 +3,11 @@
 ---@diagnostic disable: undefined-global, deprecated
 --
 -- Resolve 21.1 sandboxes the Lua state that runs Workspace > Scripts scripts:
--- io, ffi, package, require, os.execute and bmd.readdir are all nil here.
--- Modules are loaded via CaptionCentre_require (see bootstrap.lua) and the bridge
--- to the desktop app is a file mailbox (request.lua read via loadfile;
--- responses written to Fusion.prefs via SetPrefs/SavePrefs).
+-- io, ffi, package, require, loadfile, os.execute, os.remove, os.rename and
+-- bmd.readdir/createdir are all nil here. Modules are loaded via
+-- CaptionCentre_require (see bootstrap.lua) and the bridge to the desktop app
+-- is a line-based file mailbox (request.txt / ack.txt / response.txt) read and
+-- written with fusion:OpenFile through CaptionCentre_io.
 
 -- Shared access to the Resolve / Fusion scripting environment (see resolve_env.lua).
 local resolve_env = CaptionCentre_require("resolve_env")
