@@ -56,7 +56,20 @@ local ANIMATED_CAPTION_DISPLAY_NAME = caption_style.DISPLAY_NAME
 local ANIMATED_CAPTION = caption_style.versioned_name(CAPTION_TEMPLATE_VERSION)
 local AUTOSUBS_BIN = caption_style.BIN_NAME
 local MEDIA_POOL_UNAVAILABLE = "Resolve media pool is not available"
-local defaultTemplateImportAttempted = false
+-- Every render job we queue is named with this prefix, and leftover jobs are
+-- only ever cleaned up by it, so it must stay unique to this app.
+local EXPORT_JOB_PREFIX = "captioncentre-exported-audio-"
+-- Default caption template import, tracked per project (refresh_project
+-- resets it on a project switch). While the template is still missing the
+-- import is retried on later requests, but at most
+-- TEMPLATE_IMPORT_MAX_ATTEMPTS times per project and never twice within
+-- TEMPLATE_IMPORT_RETRY_SECONDS, so a project where it keeps failing is not
+-- hammered with imports by every template list refresh. A forced template
+-- refresh (the user asking for one) earns a fresh set of attempts. The last
+-- failure reason travels back in error messages so the app can show it.
+local TEMPLATE_IMPORT_MAX_ATTEMPTS = 3
+local TEMPLATE_IMPORT_RETRY_SECONDS = 10
+local templateImport = { attempts = 0, lastAttempt = nil, lastError = nil }
 local lastProjectId = project:GetUniqueId()
 -- Result of the last full media pool template scan (see get_templates):
 -- valid only while the pool fingerprint below still matches.
@@ -64,15 +77,15 @@ local templatesCache = { fingerprint = nil, list = nil }
 
 -- Refresh the cached project / mediaPool references and detect project
 -- switches. When the user opens a different Resolve project the old
--- mediaPool no longer contains the AutoSubs Caption template, so we
--- must reset the one-shot import guard so get_templates() will try
--- the import again. The template list cache is per project too.
+-- mediaPool no longer contains the caption template, so the import
+-- bookkeeping starts over and get_templates() will try the import again.
+-- The template list cache is per project too.
 local function refresh_project()
     project = projectManager:GetCurrentProject()
     mediaPool = project:GetMediaPool()
     local currentId = project:GetUniqueId()
     if currentId ~= lastProjectId then
-        defaultTemplateImportAttempted = false
+        templateImport = { attempts = 0, lastAttempt = nil, lastError = nil }
         templatesCache.fingerprint = nil
         templatesCache.list = nil
         lastProjectId = currentId
@@ -126,13 +139,45 @@ local function to_frames(seconds, frameRate)
     return seconds * frameRate
 end
 
+-- One timeline setting. Timeline.GetSetting(name) is a deprecated calling
+-- convention in the 21.2 scripting README ("Use GetSettings() instead, which
+-- returns a dict of all settings, and index into the result"), so read the
+-- dict; GetSetting is only a fallback for builds without GetSettings.
+local function timeline_setting(timeline, key)
+    if timeline == nil then return nil end
+    local okFn, getSettings = pcall(function() return timeline.GetSettings end)
+    if okFn and type(getSettings) == "function" then
+        local ok, settings = pcall(getSettings, timeline)
+        if ok and type(settings) == "table" and settings[key] ~= nil then
+            return settings[key]
+        end
+    end
+    local okOld, getSetting = pcall(function() return timeline.GetSetting end)
+    if okOld and type(getSetting) == "function" then
+        local ok, value = pcall(getSetting, timeline, key)
+        if ok then return value end
+    end
+    return nil
+end
+
+-- Resolve reports a clip's or timeline's end as the frame *after* its last
+-- one (TimelineItem:GetEnd() = GetStart() + GetDuration(), and likewise
+-- Timeline:GetEndFrame()), while render MarkIn/MarkOut and GetMarkInOut()
+-- are inclusive frames. Everything in the export path works on inclusive
+-- [first, last] ranges and converts with this helper. Issue #1061: passing an
+-- exclusive end as MarkOut put the render range one frame past the timeline,
+-- and the job never rendered.
+local function last_frame_of(exclusiveEnd)
+    return exclusiveEnd - 1
+end
+
 -- input of time in seconds
 function JumpToTime(seconds)
     local timeline = project:GetCurrentTimeline()
-    local frameRate = tonumber(timeline:GetSetting("timelineFrameRate"))
+    local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
     local frames = to_frames(seconds, frameRate) + timeline:GetStartFrame() + 1
     local tc = timecode.timecode_from_frame_auto(frames, frameRate,
-        timeline:GetSetting("timelineDropFrameTimecode"))
+        timeline_setting(timeline, "timelineDropFrameTimecode"))
     timeline:SetCurrentTimecode(tc)
 end
 
@@ -196,11 +241,36 @@ local function call_api(obj, method, ...)
     return result
 end
 
--- GetClipProperty(key) can fail on clips that Resolve has not fully resolved
--- yet. Always query a single key: the no-argument form builds a full property
--- dict per clip, which is what made media pool scans expensive.
+-- MediaPoolItem.GetClipProperty(name) is a deprecated calling convention in
+-- the 21.2 scripting README ("Use GetClipProperty() instead, which returns a
+-- dict of all clip properties, and index into the result"). Building that
+-- dict costs more than one key did, so name lookups, which are most of them,
+-- use MediaPoolItem.GetName() ("Returns the clip name") instead, and only
+-- the other keys read the dict. Both calls can fail on clips Resolve has not
+-- fully resolved yet, hence call_api.
+local function clip_properties(clip)
+    local props = call_api(clip, "GetClipProperty")
+    if type(props) == "table" then
+        return props
+    end
+    return nil
+end
+
+local function clip_name(clip)
+    local name = call_api(clip, "GetName")
+    if type(name) == "string" then
+        return name
+    end
+    local props = clip_properties(clip)
+    return props and props["Clip Name"]
+end
+
 local function clip_property(clip, key)
-    return call_api(clip, "GetClipProperty", key)
+    if key == "Clip Name" then
+        return clip_name(clip)
+    end
+    local props = clip_properties(clip)
+    return props and props[key]
 end
 
 local function walk_media_pool(folder, onClip)
@@ -245,7 +315,7 @@ end
 local function find_template_item(folder, templateName)
     local template, sourceBin
     templateName = resolve_template_name(templateName)
-    -- The bundled animated template is versioned ("AutoSubs Caption <date>"),
+    -- The bundled animated template is versioned ("CaptionCentre Caption <version>"),
     -- so an older caption-bin.drb or a version skew between builds must still
     -- match. Any other name is compared exactly.
     local wantsAnimated = caption_style.is_autosubs_template(templateName)
@@ -283,46 +353,114 @@ local function delete_obsolete_caption_templates(autosubsFolder, currentTemplate
         return mediaPool:DeleteClips(obsoleteTemplates)
     end)
     if not deleted or not deleteResult then
-        print("Failed to delete obsolete AutoSubs caption templates")
+        print("Failed to delete obsolete CaptionCentre caption templates")
     end
 end
 
--- Add default template to mediapool if not available (get version with resolve:GetVersion()[1])
-local function ensure_default_template(rootFolder)
-    local template = find_template_item(rootFolder, ANIMATED_CAPTION)
-    if template then
-        return template
+-- Unique ids of the root folder's direct subfolders, or nil when any of them
+-- can't report one (then newly imported folders can't be told apart).
+local function subfolder_ids(rootFolder)
+    local ids = {}
+    for _, folder in ipairs(safe_list(call_api(rootFolder, "GetSubFolderList"))) do
+        local id = call_api(folder, "GetUniqueId")
+        if id == nil then return nil end
+        ids[id] = true
     end
-    if defaultTemplateImportAttempted then
-        return nil
+    return ids
+end
+
+-- Root subfolders that were not there before (by unique id), or nil when
+-- that can't be determined.
+local function subfolders_added(rootFolder, beforeIds)
+    if beforeIds == nil then return nil end
+    local added = {}
+    for _, folder in ipairs(safe_list(call_api(rootFolder, "GetSubFolderList"))) do
+        local id = call_api(folder, "GetUniqueId")
+        if id == nil then return nil end
+        if not beforeIds[id] then
+            added[#added + 1] = folder
+        end
+    end
+    return added
+end
+
+-- A few clip names from the given folders, for error messages.
+local function describe_folder_contents(folders)
+    local names = {}
+    for _, folder in ipairs(folders) do
+        walk_media_pool(folder, function(clip)
+            names[#names + 1] = "'" .. tostring(clip_name(clip)) .. "'"
+            if #names >= 5 then return true end
+        end)
+        if #names >= 5 then break end
+    end
+    if #names == 0 then return "no clips" end
+    return table.concat(names, ", ")
+end
+
+-- Import caption-bin.drb from the app's resources and return the template
+-- clip, or nil plus the reason it failed.
+local function import_default_template(rootFolder)
+    if resources_path == nil or resources_path == "" then
+        return nil, "the CaptionCentre resources folder is not known (the Resolve script did not finish starting)"
+    end
+    local drbPath = join_path(resources_path, "caption-bin.drb")
+    local okExists, exists = pcall(function() return bmd.fileexists(drbPath) end)
+    if okExists and exists == false then
+        return nil, "caption-bin.drb was not found at " .. drbPath
     end
 
+    -- The bin our template is moved into, looked up before the import adds a
+    -- second one of the same name.
     local targetBin = get_root_subfolder(rootFolder, AUTOSUBS_BIN)
+    local beforeIds = subfolder_ids(rootFolder)
+
     print("Default template not found. Importing default template...")
-    defaultTemplateImportAttempted = true
     local previousFolder = nil
     pcall(function()
         previousFolder = mediaPool:GetCurrentFolder()
         mediaPool:SetCurrentFolder(rootFolder)
     end)
     local imported, importResult = pcall(function()
-        return mediaPool:ImportFolderFromFile(join_path(resources_path, "caption-bin.drb"))
+        return mediaPool:ImportFolderFromFile(drbPath)
     end)
     if previousFolder then
         pcall(function()
             mediaPool:SetCurrentFolder(previousFolder)
         end)
     end
-    if not imported or not importResult then
-        print("Failed to import default template")
-        return nil
+    if not imported then
+        return nil, "ImportFolderFromFile raised an error for " .. drbPath .. ": " .. tostring(importResult)
+    end
+    if not importResult then
+        return nil, "ImportFolderFromFile returned " .. tostring(importResult) .. " for " .. drbPath
     end
 
-    local sourceBin
-    template, sourceBin = find_template_item(rootFolder, ANIMATED_CAPTION)
+    -- Look for the template only in what the import added, so a stale copy
+    -- elsewhere in the pool is never mistaken for the fresh one.
+    local newFolders = subfolders_added(rootFolder, beforeIds)
+    local template, sourceBin
+    if newFolders ~= nil then
+        for _, folder in ipairs(newFolders) do
+            template, sourceBin = find_template_item(folder, ANIMATED_CAPTION)
+            if template then break end
+        end
+    else
+        template, sourceBin = find_template_item(rootFolder, ANIMATED_CAPTION)
+    end
+
     if not template or not sourceBin then
-        print("Imported caption bin did not contain '" .. ANIMATED_CAPTION .. "'")
-        return nil
+        local reason = "caption-bin.drb was imported from " .. drbPath ..
+            " but contains no '" .. ANIMATED_CAPTION_DISPLAY_NAME .. "' clip"
+        if newFolders ~= nil then
+            reason = reason .. " (it holds " .. describe_folder_contents(newFolders) .. ")"
+            -- Those bins were created by this import a moment ago: remove
+            -- them rather than leave a foreign bin in the user's media pool.
+            if #newFolders > 0 then
+                pcall(function() mediaPool:DeleteFolders(newFolders) end)
+            end
+        end
+        return nil, reason
     end
     if not targetBin then
         return template
@@ -332,8 +470,9 @@ local function ensure_default_template(rootFolder)
         return mediaPool:MoveClips({ template }, targetBin)
     end)
     if not moved or not moveResult then
-        print("Failed to move imported caption template into AutoSubs media pool folder")
-        return nil
+        -- The template is in the pool and usable from the imported bin.
+        print("Failed to move imported caption template into the '" .. AUTOSUBS_BIN .. "' media pool folder")
+        return template
     end
 
     delete_obsolete_caption_templates(targetBin, template)
@@ -343,6 +482,40 @@ local function ensure_default_template(rootFolder)
     end
     mediaPool:DeleteFolders({ sourceBin })
     return template
+end
+
+-- Find the bundled caption template, importing it when it is missing.
+-- Returns the template clip, or nil plus the reason it is not available.
+local function ensure_default_template(rootFolder)
+    local template = find_template_item(rootFolder, ANIMATED_CAPTION)
+    if template then
+        return template
+    end
+
+    local state = templateImport
+    if state.attempts >= TEMPLATE_IMPORT_MAX_ATTEMPTS then
+        return nil, string.format(
+            "the default caption template import failed %d times in this project and will not be retried " ..
+            "until the template list is refreshed or the project is reopened; last error: %s",
+            state.attempts, tostring(state.lastError))
+    end
+    local now = os.time()
+    if state.lastAttempt ~= nil and now - state.lastAttempt < TEMPLATE_IMPORT_RETRY_SECONDS then
+        return nil, state.lastError or "the default caption template import was attempted moments ago"
+    end
+
+    state.attempts = state.attempts + 1
+    state.lastAttempt = now
+    local importErr
+    template, importErr = import_default_template(rootFolder)
+    if template then
+        state.lastError = nil
+        return template
+    end
+    state.lastError = string.format("%s (import attempt %d of %d)",
+        tostring(importErr or "unknown error"), state.attempts, TEMPLATE_IMPORT_MAX_ATTEMPTS)
+    print("[CaptionCentre] Default caption template import failed: " .. state.lastError)
+    return nil, state.lastError
 end
 
 -- Cheap structural fingerprint of the media pool: one API call per folder
@@ -377,20 +550,27 @@ get_templates = function(force)
         return templatesCache.list
     end
 
+    -- A forced refresh is the user asking again: give a template import that
+    -- gave up a fresh set of attempts (still rate limited).
+    if force then
+        templateImport.attempts = 0
+    end
+
     local t = {}
     local hasAnimated = ensure_default_template(rootFolder) ~= nil
 
     walk_media_pool(rootFolder, function(clip)
-        -- Filter on Type first: a single-key lookup per clip instead of a
-        -- full GetClipProperty() dict for every clip in the pool.
-        if not is_matching_title(clip_property(clip, "Type")) then
+        -- One property dict per clip gives both the Type filter and the name
+        -- (the keyed GetClipProperty(name) form is deprecated).
+        local props = clip_properties(clip)
+        if not props or not is_matching_title(props["Type"]) then
             return
         end
-        local clipName = clip_property(clip, "Clip Name")
+        local clipName = props["Clip Name"] or clip_name(clip)
         if clipName == nil then
             return
         end
-        -- Any versioned "AutoSubs Caption <version>" clip (and legacy
+        -- Any versioned "CaptionCentre Caption <version>" clip (and legacy
         -- unversioned copies) collapse into a single user-facing entry.
         if caption_style.is_autosubs_template(clipName) then
             hasAnimated = true
@@ -424,7 +604,7 @@ function GetTimelineInfo()
         timelineInfo = {
             name = timeline:GetName(),
             timelineId = timeline:GetUniqueId(),
-            timelineStart = timeline:GetStartFrame() / timeline:GetSetting("timelineFrameRate"),
+            timelineStart = timeline:GetStartFrame() / timeline_setting(timeline, "timelineFrameRate"),
             projectName = project:GetName(),
             -- Two projects can share a name, so anything caching per project
             -- needs the id. Older Resolve builds have no GetUniqueId on
@@ -522,7 +702,7 @@ local function restore_user_state()
                 ok = pcall(timeline.ClearMarkInOut, timeline, markType)
             end
             if not ok then
-                print("[AutoSubs] restore_user_state: could not restore " .. markType .. " markers")
+                print("[CaptionCentre] restore_user_state: could not restore " .. markType .. " markers")
             end
         end
     end
@@ -536,7 +716,7 @@ end
 local function snapshot_render_state()
     local snap = { presetName = nil, formatCodec = nil, renderMode = nil }
     pcall(function()
-        local name = "AutoSubs-Backup-" .. os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(math.random(1000, 9999))
+        local name = "CaptionCentre-Backup-" .. os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(math.random(1000, 9999))
         if project:SaveAsNewRenderPreset(name) then
             snap.presetName = name
         end
@@ -574,17 +754,112 @@ local function cleanup_render_job()
         -- No preset snapshot to reload, and the API can't read render settings
         -- back — the best possible restore is resetting the export flags and
         -- frame range we pushed to conventional defaults rather than leaving
-        -- the user on audio-only settings.
+        -- the user on audio-only settings. Keys per RenderSettings in the
+        -- 21.2 scripting reference.
         pcall(function()
             project:SetRenderSettings({
                 ExportVideo = true,
                 ExportAudio = true,
-                IsExportVideo = true,
-                IsExportAudio = true,
                 SelectAllFrames = true
             })
         end)
     end
+    -- A render preset may or may not carry the render mode, so put it back
+    -- either way (SetCurrentRenderMode: 0 individual clips, 1 single clip).
+    if snap.presetName ~= nil and snap.renderMode ~= nil then
+        pcall(function() project:SetCurrentRenderMode(snap.renderMode) end)
+    end
+end
+
+-- AddRenderJob() hands back "" (or nothing) when Resolve could not queue the
+-- job, e.g. for a mark range outside the timeline. Treat that as no job.
+local function valid_job_id(jobId)
+    return type(jobId) == "string" and jobId ~= ""
+end
+
+-- StartRendering takes a list of job ids (Project.StartRendering(jobIds) in
+-- the 21.2 reference); the old bare-id form is listed as unsupported.
+local function start_render_job(jobId)
+    return project:StartRendering({ jobId })
+end
+
+-- SetRenderSettings returns False when Resolve refused the dict. Returns
+-- ok, error text (when the call itself raised).
+local function apply_render_settings(settings)
+    local ok, result = pcall(function() return project:SetRenderSettings(settings) end)
+    if not ok then
+        return false, tostring(result)
+    end
+    return result ~= false, nil
+end
+
+-- Configure WAV / linear PCM output without the 'Audio Only' preset. The
+-- names come from Resolve itself (Project.GetAudioRenderFormats: format ->
+-- file extension; GetAudioRenderCodecs(extension): description -> codec
+-- name), so nothing depends on a hard-coded string that a Resolve build may
+-- not have. RenderSettings.AudioFormat ("e.g. 'mp3', only if ExportVideo is
+-- False") is tried with the extension first, then with the format name. The
+-- older SetCurrentRenderFormatAndCodec('wav', 'LinearPCM') stays as the last
+-- resort for builds without the audio render calls.
+local function configure_wav_output()
+    local formats = call_api(project, "GetAudioRenderFormats")
+    local wavFormat, wavExt = nil, nil
+    if type(formats) == "table" then
+        for format, ext in pairs(formats) do
+            local normalized = (tostring(ext):lower():gsub("^%.", ""))
+            if normalized == "wav" then
+                wavFormat, wavExt = format, normalized
+                break
+            end
+        end
+    end
+
+    if wavFormat then
+        local codec = nil
+        local codecs = call_api(project, "GetAudioRenderCodecs", wavExt)
+        if type(codecs) == "table" then
+            for description, name in pairs(codecs) do
+                local d, n = tostring(description):lower(), tostring(name):lower()
+                if n:find("pcm", 1, true) or d:find("pcm", 1, true) then
+                    codec = name
+                    break
+                end
+            end
+            if codec == nil then
+                for _, name in pairs(codecs) do
+                    codec = name
+                    break
+                end
+            end
+        end
+
+        local candidates = { wavExt }
+        if tostring(wavFormat) ~= wavExt then
+            candidates[#candidates + 1] = wavFormat
+        end
+        for _, audioFormat in ipairs(candidates) do
+            local settings = { AudioFormat = audioFormat }
+            if codec ~= nil then settings.AudioCodec = codec end
+            if apply_render_settings(settings) then
+                print("[CaptionCentre] Audio export format: " .. tostring(audioFormat) ..
+                    (codec and (" / " .. tostring(codec)) or ""))
+                return true
+            end
+        end
+        print("[CaptionCentre] Resolve rejected AudioFormat '" .. tostring(wavExt) .. "' / '" ..
+            tostring(wavFormat) .. "'")
+    else
+        print("[CaptionCentre] Resolve did not list a WAV audio render format")
+    end
+
+    local ok, fmtErr = pcall(function()
+        return project:SetCurrentRenderFormatAndCodec('wav', 'LinearPCM')
+    end)
+    if not ok or fmtErr == false then
+        print("[CaptionCentre] Failed to set WAV render format: " .. tostring(fmtErr))
+        return false
+    end
+    return true
 end
 
 local function render_job_progress(jobId)
@@ -598,14 +873,14 @@ local function render_job_progress(jobId)
     return pct
 end
 
--- A queued-but-dead render job (e.g. a leftover AutoSubs job stuck in 'Ready')
+-- A queued-but-dead render job (e.g. a leftover CaptionCentre job stuck in 'Ready')
 -- can leave IsRenderingInProgress() reporting true forever, blocking every
--- later export. Delete leftover AutoSubs jobs — identified by their unique
+-- later export. Delete leftover CaptionCentre jobs — identified by their unique
 -- export name prefix — so a genuine external render still blocks but a zombie
 -- of ours does not. Never touches the job tracked by the active export.
 --
 -- only_stalled: when Resolve reports a render in progress, only drop jobs
--- whose completion percentage is provably not advancing — an AutoSubs render
+-- whose completion percentage is provably not advancing — a CaptionCentre render
 -- still running after its bridge state was lost must not be deleted mid-flight.
 local function remove_stale_export_jobs(only_stalled)
     local jobs = nil
@@ -615,7 +890,8 @@ local function remove_stale_export_jobs(only_stalled)
         if type(job) == "table" then
             local name = tostring(job["OutputFilename"] or job["CustomName"] or "")
             local id = job["JobId"] or job["Id"]
-            if id ~= nil and id ~= currentExportJob.pid and name:match("^autosubs%-exported%-audio%-") then
+            if id ~= nil and id ~= currentExportJob.pid
+                and name:sub(1, #EXPORT_JOB_PREFIX) == EXPORT_JOB_PREFIX then
                 local removable = true
                 if only_stalled then
                     -- A live render's percentage ticks between two samples; a
@@ -627,7 +903,7 @@ local function remove_stale_export_jobs(only_stalled)
                     removable = first ~= nil and first == second
                 end
                 if removable then
-                    print("[AutoSubs] Removing stale render job " .. tostring(id) .. " (" .. name .. ")")
+                    print("[CaptionCentre] Removing stale render job " .. tostring(id) .. " (" .. name .. ")")
                     pcall(function() project:DeleteRenderJob(id) end)
                 end
             end
@@ -683,20 +959,30 @@ function GetExportProgress()
         end
 
         if renderInProgress then
-            -- Progress check using playhead position compared to 'mark in' and 'mark out' points (better than job status)
-            local timeline = project:GetCurrentTimeline()
-            local currentTimecode = timeline:GetCurrentTimecode()
-            local frameRate = timeline:GetSetting("timelineFrameRate")
+            -- Progress comes from our own job's status (GetRenderJobStatus
+            -- with the job id). If Resolve can't report it, fall back to the
+            -- playhead position between 'mark in' and 'mark out'.
+            local pct = render_job_progress(currentExportJob.pid)
+            if type(pct) == "number" then
+                currentExportJob.progress = math.max(0, math.min(100, math.floor(pct + 0.5)))
+            else
+                pcall(function()
+                    local timeline = project:GetCurrentTimeline()
+                    local currentTimecode = timeline:GetCurrentTimecode()
+                    local frameRate = timeline_setting(timeline, "timelineFrameRate")
 
-            -- Playhead position in frames
-            local playheadPosition = timecode.frame_from_timecode(currentTimecode, tonumber(frameRate))
+                    -- Playhead position in frames
+                    local playheadPosition = timecode.frame_from_timecode(currentTimecode, tonumber(frameRate))
 
-            -- Get mark in and out from audioInfo (already in frames)
-            local markIn = currentExportJob.audioInfo.markIn
-            local markOut = currentExportJob.audioInfo.markOut
+                    -- Mark in and out from audioInfo (inclusive frames)
+                    local markIn = currentExportJob.audioInfo.markIn
+                    local markOut = currentExportJob.audioInfo.markOut
+                    local span = math.max(1, markOut - markIn)
 
-            -- Calculate progress percentage
-            currentExportJob.progress = math.floor(((playheadPosition - markIn) / (markOut - markIn)) * 100 + 0.5)
+                    currentExportJob.progress = math.max(0, math.min(100,
+                        math.floor(((playheadPosition - markIn) / span) * 100 + 0.5)))
+                end)
+            end
 
             return {
                 active = true,
@@ -746,10 +1032,8 @@ function GetExportProgress()
                 and (completionPercentage == nil or completionPercentage == 0)
                 and not currentExportJob.restartAttempted then
                 currentExportJob.restartAttempted = true
-                print("[AutoSubs] Render job never started; attempting one restart")
-                local restartOk, restarted = pcall(function()
-                    return project:StartRendering(currentExportJob.pid)
-                end)
+                print("[CaptionCentre] Render job never started; attempting one restart")
+                local restartOk, restarted = pcall(start_render_job, currentExportJob.pid)
                 if restartOk and restarted ~= false then
                     return {
                         active = true,
@@ -778,7 +1062,7 @@ function GetExportProgress()
             end
 
             if detail then
-                print("[AutoSubs] Export did not complete successfully: " .. detail)
+                print("[CaptionCentre] Export did not complete successfully: " .. detail)
                 return {
                     active = false,
                     progress = currentExportJob.progress,
@@ -851,30 +1135,33 @@ end
 
 -- Helper function to get individual clips with their boundaries (for segment-based transcription)
 -- Returns a sorted array of clip segments: { { start, end, name }, ... }
+-- rangeStart/rangeEnd are inclusive timeline frames. startFrame/endFrame of
+-- each segment are inclusive too; start/end are seconds from the timeline
+-- start, with end at the *end* of the last frame (exclusive), as a time range.
 local function get_individual_clips(timeline, selectedTracks, rangeStart, rangeEnd)
     local allClips = {}
     local timelineStart = timeline:GetStartFrame()
-    local frameRate = timeline:GetSetting("timelineFrameRate")
+    local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
 
     for trackIndex, _ in pairs(selectedTracks) do
         local clips = timeline:GetItemListInTrack("audio", trackIndex)
         if clips then
             for _, clip in ipairs(clips) do
-                local clipStart = clip:GetStart()
-                local clipEnd = clip:GetEnd()
+                local clipFirst = clip:GetStart()
+                local clipLast = last_frame_of(clip:GetEnd())
                 local clipName = clip:GetName() or "Unnamed"
 
                 -- Skip clips entirely outside the marker region; clamp those that overlap
-                if clipEnd > rangeStart and clipStart < rangeEnd then
-                    local cs = math.max(clipStart, rangeStart)
-                    local ce = math.min(clipEnd, rangeEnd)
+                if clipLast >= clipFirst and clipLast >= rangeStart and clipFirst <= rangeEnd then
+                    local cs = math.max(clipFirst, rangeStart)
+                    local ce = math.min(clipLast, rangeEnd)
 
                     table.insert(allClips, {
                         startFrame = cs,
                         endFrame = ce,
                         -- Convert to seconds relative to timeline start
                         start = (cs - timelineStart) / frameRate,
-                        ["end"] = (ce - timelineStart) / frameRate,
+                        ["end"] = (ce + 1 - timelineStart) / frameRate,
                         name = clipName
                     })
                 end
@@ -893,7 +1180,8 @@ local function get_individual_clips(timeline, selectedTracks, rangeStart, rangeE
         else
             local lastClip = mergedClips[#mergedClips]
             -- If this clip overlaps or is adjacent to the last one, merge them
-            if clip.startFrame <= lastClip.endFrame then
+            -- (inclusive frames: adjacent means it starts on the frame after).
+            if clip.startFrame <= lastClip.endFrame + 1 then
                 lastClip.endFrame = math.max(lastClip.endFrame, clip.endFrame)
                 lastClip["end"] = math.max(lastClip["end"], clip["end"])
                 lastClip.name = lastClip.name .. " + " .. clip.name
@@ -908,14 +1196,16 @@ end
 
 -- Helper function to resolve in/out markers to absolute timeline frame positions.
 -- timeline:GetMarkInOut() returns a dict like {audio={in=0,out=134}, video={...}}
--- where values are RELATIVE to the timeline start (0-based). Clip positions
--- (clip:GetStart()/GetEnd()) however are ABSOLUTE timeline frames, so we must
--- offset markers by timeline:GetStartFrame() before comparing.
--- If only one of in/out is set, the missing side defaults to the timeline
--- start/end frame respectively.
+-- where values are RELATIVE to the timeline start (0-based) and inclusive.
+-- Clip positions (clip:GetStart()/GetEnd()) however are ABSOLUTE timeline
+-- frames, so we must offset markers by timeline:GetStartFrame() before
+-- comparing.
+-- If only one of in/out is set, the missing side defaults to the timeline's
+-- first/last frame respectively. Returns an inclusive [in, out] range clamped
+-- to the timeline.
 local function get_marker_range(timeline)
     local startFrame = timeline:GetStartFrame()
-    local endFrame = timeline:GetEndFrame()
+    local lastFrame = last_frame_of(timeline:GetEndFrame())
 
     local marks = {}
     if timeline.GetMarkInOut then
@@ -925,14 +1215,20 @@ local function get_marker_range(timeline)
     local m = marks["audio"] or marks["video"] or {}
 
     local inAbs = m["in"] and (m["in"] + startFrame) or startFrame
-    local outAbs = m["out"] and (m["out"] + startFrame) or endFrame
+    local outAbs = m["out"] and (m["out"] + startFrame) or lastFrame
 
+    inAbs = math.max(startFrame, math.min(inAbs, lastFrame))
+    outAbs = math.max(inAbs, math.min(outAbs, lastFrame))
     return inAbs, outAbs
 end
 
 -- Helper function to find clip boundaries on selected audio tracks within in/out markers.
 -- Clips entirely outside the marker region are ignored. Clips that overlap the
 -- region are clamped to the marker boundaries.
+-- rangeStart/rangeEnd and the returned first/last frames are all inclusive,
+-- ready to be used as render MarkIn/MarkOut. A clip's GetEnd() is the frame
+-- after its last one, which is what put MarkOut one frame past the end of the
+-- timeline in #1061.
 local function get_clip_boundaries(timeline, selectedTracks, rangeStart, rangeEnd)
     local earliestStart = nil
     local latestEnd = nil
@@ -941,19 +1237,19 @@ local function get_clip_boundaries(timeline, selectedTracks, rangeStart, rangeEn
         local clips = timeline:GetItemListInTrack("audio", trackIndex)
         if clips then
             for _, clip in ipairs(clips) do
-                local clipStart = clip:GetStart()
-                local clipEnd = clip:GetEnd()
+                local clipFirst = clip:GetStart()
+                local clipLast = last_frame_of(clip:GetEnd())
 
-                -- Skip clips completely outside the marker region
-                if clipEnd > rangeStart and clipStart < rangeEnd then
-                    local start = math.max(clipStart, rangeStart)
-                    local end_ = math.min(clipEnd, rangeEnd)
+                -- Skip empty clips and clips completely outside the marker region
+                if clipLast >= clipFirst and clipLast >= rangeStart and clipFirst <= rangeEnd then
+                    local first = math.max(clipFirst, rangeStart)
+                    local last = math.min(clipLast, rangeEnd)
 
-                    if earliestStart == nil or start < earliestStart then
-                        earliestStart = start
+                    if earliestStart == nil or first < earliestStart then
+                        earliestStart = first
                     end
-                    if latestEnd == nil or end_ > latestEnd then
-                        latestEnd = end_
+                    if latestEnd == nil or last > latestEnd then
+                        latestEnd = last
                     end
                 end
             end
@@ -971,7 +1267,7 @@ end
 -- positional argument.
 function ExportAudio(req)
     local outputDir, inputTracks, exportRange = req.outputDir, req.inputTracks, req.exportRange
-    -- Drop leftover AutoSubs render jobs from earlier exports so the Deliver
+    -- Drop leftover CaptionCentre render jobs from earlier exports so the Deliver
     -- queue stays clean. With nothing rendering this is unconditionally safe;
     -- a queued-but-dead one can also leave IsRenderingInProgress() stuck true.
     if not project:IsRenderingInProgress() then
@@ -1028,25 +1324,11 @@ function ExportAudio(req)
         timeline:SetTrackEnable("audio", i, isEnabled)
     end
 
-    local exportName = "autosubs-exported-audio-" ..
+    local exportName = EXPORT_JOB_PREFIX ..
         os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(math.random(100000, 999999))
 
-    -- Build render settings. Both key spellings are sent: older Resolve docs
-    -- show "ExportVideo"/"ExportAudio" while some versions accept the "Is*"
-    -- forms; unknown keys are ignored, so setting both covers both.
-    local renderSettings = {
-        TargetDir = outputDir,
-        CustomName = exportName,
-        RenderMode = "Single clip",
-        ExportVideo = false,
-        ExportAudio = true,
-        IsExportVideo = false,
-        IsExportAudio = true,
-        AudioBitDepth = 24,
-        AudioSampleRate = 44100
-    }
-
-    -- Determine the broad region to export (in/out markers or entire timeline)
+    -- Determine the broad region to export (in/out markers or entire
+    -- timeline) as an inclusive [first, last] frame range.
     local rangeStart, rangeEnd
     if exportRange == "inout" then
         local ok, inPt, outPt = pcall(get_marker_range, timeline)
@@ -1054,26 +1336,29 @@ function ExportAudio(req)
             rangeStart, rangeEnd = inPt, outPt
         else
             -- GetMarkInOut() requires Resolve 20+, fall back to current In/Out points
-            print("[AutoSubs] No markers found — using current In/Out points")
+            print("[CaptionCentre] No markers found — using current In/Out points")
         end
     else
         rangeStart = timeline:GetStartFrame()
-        rangeEnd = timeline:GetEndFrame()
+        rangeEnd = last_frame_of(timeline:GetEndFrame())
     end
+
+    -- Render range: inclusive MarkIn/MarkOut frames, or nil to keep the
+    -- Deliver page's own In/Out.
+    local marks = nil
 
     -- Trim to actual clip boundaries (skip leading/trailing silence). Fall back
     -- to the full region if no clips are found (nil would crash the print below).
     if rangeStart then
         local exportStart, exportEnd = get_clip_boundaries(timeline, selected, rangeStart, rangeEnd)
         if exportStart == nil or exportEnd == nil then
-            print("[AutoSubs] No clips found in export range — falling back to full region " ..
+            print("[CaptionCentre] No clips found in export range — falling back to full region " ..
                 tostring(rangeStart) .. " - " .. tostring(rangeEnd))
             exportStart = rangeStart
             exportEnd = rangeEnd
         end
-        renderSettings.MarkIn = exportStart
-        renderSettings.MarkOut = exportEnd
-        print("[AutoSubs] Export range: " .. tostring(exportStart) .. " - " .. tostring(exportEnd))
+        marks = { MarkIn = exportStart, MarkOut = math.max(exportStart, exportEnd) }
+        print("[CaptionCentre] Export range: " .. tostring(marks.MarkIn) .. " - " .. tostring(marks.MarkOut))
     end
 
     -- Capture markers before the Deliver switch clobbers them.
@@ -1101,27 +1386,70 @@ function ExportAudio(req)
         -- with whatever preset was last selected and the app waits for a WAV that
         -- never appears. Check the return and configure audio-only output directly.
         local presetLoaded = project:LoadRenderPreset('Audio Only')
-        if not presetLoaded then
-            print("[AutoSubs] 'Audio Only' render preset not found; configuring WAV output directly")
-            local ok, fmtErr = pcall(function()
-                project:SetCurrentRenderFormatAndCodec('wav', 'LinearPCM')
-            end)
-            if not ok then
-                print("[AutoSubs] Failed to set WAV render format: " .. tostring(fmtErr))
-            end
+
+        -- One output file for the whole range. RenderMode is not a render
+        -- setting; the mode has its own call (Project.SetCurrentRenderMode:
+        -- 0 individual clips, 1 single clip).
+        local modeOk, modeSet = pcall(function() return project:SetCurrentRenderMode(1) end)
+        if not modeOk or modeSet == false then
+            print("[CaptionCentre] Could not switch the Deliver page to single clip render mode")
         end
 
-        project:SetRenderSettings(renderSettings)
+        -- Output location, audio-only export and range: without these the job
+        -- renders somewhere else (or something else) and the app would wait
+        -- for a file that never appears, so a refusal is fatal. Keys per
+        -- RenderSettings in the 21.2 reference (ExportVideo/ExportAudio, not
+        -- the IsExport* names RenderJobInfo reports back). SelectAllFrames
+        -- has to be off, or Resolve ignores MarkIn/MarkOut and renders the
+        -- whole timeline, which would shift every subtitle by the offset.
+        local core = {
+            TargetDir = outputDir,
+            CustomName = exportName,
+            ExportVideo = false,
+            ExportAudio = true,
+        }
+        if marks then
+            core.SelectAllFrames = false
+            core.MarkIn = marks.MarkIn
+            core.MarkOut = marks.MarkOut
+        end
+        local coreOk, coreErr = apply_render_settings(core)
+        if not coreOk then
+            error("Resolve rejected the export settings (SetRenderSettings with TargetDir, CustomName, " ..
+                "ExportVideo, ExportAudio" ..
+                (marks and (", MarkIn " .. marks.MarkIn .. ", MarkOut " .. marks.MarkOut) or "") ..
+                ")" .. (coreErr and (": " .. coreErr) or ""))
+        end
 
+        if not presetLoaded then
+            print("[CaptionCentre] 'Audio Only' render preset not found; configuring WAV output directly")
+            configure_wav_output()
+        end
+
+        -- Quality: best effort, the codec may fix its own bit depth.
+        local qualityOk = apply_render_settings({ AudioBitDepth = 24, AudioSampleRate = 44100 })
+        if not qualityOk then
+            print("[CaptionCentre] Resolve kept its own audio bit depth / sample rate for the export")
+        end
+
+        -- AddRenderJob() returns the new job's id, or "" when Resolve could
+        -- not queue it (an out-of-range MarkOut did this in #1061). Waiting on
+        -- an empty id is what hung the export, so fail with a reason instead.
         local pid = project:AddRenderJob()
+        if not valid_job_id(pid) then
+            error("Resolve could not queue the audio render job (AddRenderJob returned " ..
+                (pid == nil and "nothing" or ('"' .. tostring(pid) .. '"')) .. ")" ..
+                (marks and (" for frames " .. marks.MarkIn .. " - " .. marks.MarkOut) or "") ..
+                ". Check the Deliver page for a warning about the render range or output folder.")
+        end
         currentExportJob.pid = pid
-        local started = project:StartRendering(pid)
+        local started = start_render_job(pid)
         if not started then
             -- Resolve occasionally refuses the start while the Deliver page is
             -- still settling after the preset switch; try once more.
-            print("[AutoSubs] StartRendering returned false; retrying once")
+            print("[CaptionCentre] StartRendering returned false; retrying once")
             bmd.wait(0.5)
-            started = project:StartRendering(pid)
+            started = start_render_job(pid)
         end
         if not started then
             error("Resolve refused to start the render job (StartRendering returned false)")
@@ -1142,32 +1470,32 @@ function ExportAudio(req)
                 end
             end
             if not jobInfo then
-                print("[AutoSubs] Render job PID is not visible in the job list yet: " .. tostring(pid))
+                print("[CaptionCentre] Render job PID is not visible in the job list yet: " .. tostring(pid))
             end
         end
 
         -- Fallback so a missing or empty job list doesn't crash the server.
         if not jobInfo then
-            print("[AutoSubs] GetRenderJobList did not return job info for PID " ..
+            print("[CaptionCentre] GetRenderJobList did not return job info for PID " ..
             tostring(pid) .. ", using configured render settings")
             jobInfo = {
                 TargetDir = outputDir,
                 OutputFilename = exportName .. ".wav",
-                MarkIn = renderSettings.MarkIn,
-                MarkOut = renderSettings.MarkOut
+                MarkIn = marks and marks.MarkIn,
+                MarkOut = marks and marks.MarkOut
             }
         end
 
         -- Use timeline bounds when neither the job record nor our render settings
         -- provide marks, so the offset and progress calculations never divide by zero.
         local timelineStart = timeline:GetStartFrame()
-        local timelineEnd = timeline:GetEndFrame()
-        local markIn = jobInfo["MarkIn"] or renderSettings.MarkIn or timelineStart
-        local markOut = jobInfo["MarkOut"] or renderSettings.MarkOut or timelineEnd
+        local timelineLast = last_frame_of(timeline:GetEndFrame())
+        local markIn = jobInfo["MarkIn"] or (marks and marks.MarkIn) or timelineStart
+        local markOut = jobInfo["MarkOut"] or (marks and marks.MarkOut) or timelineLast
 
         -- Calculate offset to align subtitles back to timeline (exported audio starts at mark in, not timeline 0)
         local framesFromTimelineStart = markIn - timeline:GetStartFrame()
-        local frameRate = timeline:GetSetting("timelineFrameRate") or 24
+        local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate")) or 24
         local timeOffsetInSeconds = framesFromTimelineStart / frameRate
 
         local targetDir = jobInfo["TargetDir"] or outputDir
@@ -1190,7 +1518,7 @@ function ExportAudio(req)
         cleanup_render_job()
         currentExportJob.active = false
         local detail = tostring(err or "unknown error")
-        print("[AutoSubs] ExportAudio failed to start: " .. detail)
+        print("[CaptionCentre] ExportAudio failed to start: " .. detail)
         return {
             error = true,
             message = "Failed to start audio export",
@@ -1230,7 +1558,7 @@ function CheckTrackConflicts(req)
         return { hasConflicts = false, error = "No active timeline" }
     end
     local timelineStart = timeline:GetStartFrame()
-    local frame_rate = timeline:GetSetting("timelineFrameRate")
+    local frame_rate = timeline_setting(timeline, "timelineFrameRate")
 
     -- Subtitle data arrives decoded on the request (the app reads the file
     -- itself); filePath only identifies which transcript it came from.
@@ -1312,7 +1640,8 @@ end
 
 local function get_mark_in_out(timeline, data)
     local timelineStart = timeline:GetStartFrame()
-    local timelineEnd = timeline:GetEndFrame()
+    -- Inclusive, like GetMarkInOut()'s out point (see last_frame_of).
+    local timelineEnd = last_frame_of(timeline:GetEndFrame())
     local markIn = data["mark_in"]
     local markOut = data["mark_out"]
 
@@ -1358,7 +1687,7 @@ end
 local function template_frame_rate_of(templateItem, timeline)
     local fps = tonumber(clip_property(templateItem, "FPS"))
     if not fps then
-        fps = tonumber(call_api(timeline, "GetSetting", "timelineFrameRate"))
+        fps = tonumber(timeline_setting(timeline, "timelineFrameRate"))
     end
     return fps or 24
 end
@@ -1378,9 +1707,12 @@ local function get_template(rootFolder, templateName, timeline)
         templateItem = get_template_item(rootFolder, templateName)
     end
     -- If the template wasn't found, auto-import the default caption-bin.drb
-    -- if it hasn't been tried for this project yet, then retry the lookup.
+    -- (retried on later requests, see ensure_default_template), then retry
+    -- the lookup.
+    local importErr = nil
     if not templateItem and templateName ~= nil and templateName ~= "" then
-        ensure_default_template(rootFolder)
+        local _
+        _, importErr = ensure_default_template(rootFolder)
         templateItem = get_template_item(rootFolder, templateName)
     end
     if not templateItem then
@@ -1394,7 +1726,8 @@ local function get_template(rootFolder, templateName, timeline)
     end
     if not templateItem then
         return nil, nil, "Could not find subtitle template '" .. tostring(templateName) ..
-            "' in media pool (also tried 'Default Template' and '" .. ANIMATED_CAPTION .. "')"
+            "' in media pool (also tried 'Default Template' and '" .. ANIMATED_CAPTION .. "')" ..
+            (importErr and ("; default template import: " .. importErr) or "")
     end
 
     local template_frame_rate = template_frame_rate_of(templateItem, timeline)
@@ -1419,12 +1752,12 @@ local function apply_conflict_mode(timeline, subtitles, trackIndex, conflictMode
             if hasConflict then
                 trackIndex = timeline:GetTrackCount("video") + 1
                 timeline:AddTrack("video")
-                print("[AutoSubs] Created new track: " .. trackIndex)
+                print("[CaptionCentre] Created new track: " .. trackIndex)
             else
-                print("[AutoSubs] No conflicts on track " .. trackIndex .. ", using existing track")
+                print("[CaptionCentre] No conflicts on track " .. trackIndex .. ", using existing track")
             end
         else
-            print("[AutoSubs] Track " .. trackIndex .. " is empty, using existing track")
+            print("[CaptionCentre] Track " .. trackIndex .. " is empty, using existing track")
         end
         return trackIndex, subtitles, nil
     end
@@ -1447,7 +1780,7 @@ local function apply_conflict_mode(timeline, subtitles, trackIndex, conflictMode
             for _, clip in ipairs(clipsToDelete) do
                 timeline:DeleteClips({ clip }, false)
             end
-            print("[AutoSubs] Deleted " .. #clipsToDelete .. " conflicting clips")
+            print("[CaptionCentre] Deleted " .. #clipsToDelete .. " conflicting clips")
         end
 
         return trackIndex, subtitles, nil
@@ -1476,11 +1809,11 @@ local function apply_conflict_mode(timeline, subtitles, trackIndex, conflictMode
                 end
             end
 
-            print("[AutoSubs] Skipped " .. (#subtitles - #filteredSubtitles) .. " conflicting subtitles")
+            print("[CaptionCentre] Skipped " .. (#subtitles - #filteredSubtitles) .. " conflicting subtitles")
             subtitles = filteredSubtitles
 
             if #subtitles == 0 then
-                print("[AutoSubs] All subtitles skipped due to conflicts")
+                print("[CaptionCentre] All subtitles skipped due to conflicts")
                 return trackIndex, subtitles,
                     { success = true, message = "All subtitles skipped due to existing content", added = 0 }
             end
@@ -1534,9 +1867,9 @@ local function get_speaker_from_id(speakers, id, speakerIndexById)
 end
 
 local function tag_subtitle_tool(tool, transcriptId, segmentIndex, speakerId)
-    tool:SetData("AutoSubsTranscriptId", tostring(transcriptId))
-    tool:SetData("AutoSubsSegmentIndex", segmentIndex)
-    tool:SetData("AutoSubsSpeakerId", speakerId ~= nil and tostring(speakerId) or "")
+    tool:SetData("CaptionCentreTranscriptId", tostring(transcriptId))
+    tool:SetData("CaptionCentreSegmentIndex", segmentIndex)
+    tool:SetData("CaptionCentreSpeakerId", speakerId ~= nil and tostring(speakerId) or "")
 end
 
 local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpeakerId)
@@ -1544,7 +1877,7 @@ local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpea
     local stats = { scanned = 0, failed = 0, migrated = 0 }
     local expectedByFrame = {}
     local timelineStart = timeline:GetStartFrame()
-    local frameRate = tonumber(timeline:GetSetting("timelineFrameRate"))
+    local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
 
     -- Legacy animated captions do not have hidden tags. Index the current
     -- transcript by start frame so matching clips can be tagged on first use.
@@ -1572,16 +1905,16 @@ local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpea
                 local comp = timelineItem:GetFusionCompByIndex(1)
                 if not comp then return end
 
-                local autosubsTool = comp:FindTool("AutoSubs")
+                local autosubsTool = comp:FindTool(caption_style.TOOL_NAME)
                 local template = comp:FindTool("Template") or comp:FindToolByID("TextPlus")
                 local styleTool = autosubsTool or template
                 if not styleTool then return end
 
-                local taggedTranscript = styleTool:GetData("AutoSubsTranscriptId")
-                local segmentIndex = tonumber(styleTool:GetData("AutoSubsSegmentIndex"))
-                local speakerId = styleTool:GetData("AutoSubsSpeakerId")
+                local taggedTranscript = styleTool:GetData("CaptionCentreTranscriptId")
+                local segmentIndex = tonumber(styleTool:GetData("CaptionCentreSegmentIndex"))
+                local speakerId = styleTool:GetData("CaptionCentreSpeakerId")
 
-                -- Migrate legacy AutoSubs Caption clips conservatively: require
+                -- Migrate untagged CaptionCentre Caption clips conservatively: require
                 -- the named macro, matching start frame, and matching text.
                 if (taggedTranscript == nil or taggedTranscript == "") and autosubsTool and template then
                     local itemFrame = math.floor(tonumber(timelineItem:GetStart()) + 0.5)
@@ -1616,7 +1949,7 @@ local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpea
             end)
             if not ok then
                 stats.failed = stats.failed + 1
-                print("[AutoSubs] Failed to inspect timeline clip for batch styling: " .. tostring(err))
+                print("[CaptionCentre] Failed to inspect timeline clip for batch styling: " .. tostring(err))
             end
         end
     end
@@ -1654,7 +1987,7 @@ local function build_clip_list(subtitles, speakers, speakersExist, trackIndex, t
     for i, subtitle in ipairs(subtitles) do
         -- Skip malformed segments (nil start/end) instead of crashing in to_frames().
         if subtitle["start"] == nil or subtitle["end"] == nil then
-            print(string.format("[AutoSubs] Skipping subtitle #%d with missing start/end time (start=%s, end=%s)",
+            print(string.format("[CaptionCentre] Skipping subtitle #%d with missing start/end time (start=%s, end=%s)",
                 i, tostring(subtitle["start"]), tostring(subtitle["end"])))
             goto continue
         end
@@ -1721,7 +2054,7 @@ local function build_clip_list(subtitles, speakers, speakersExist, trackIndex, t
     end
 
     if skippedBounds > 0 then
-        print(string.format("[AutoSubs] Skipped %d subtitle(s) that fall outside the timeline's range",
+        print(string.format("[CaptionCentre] Skipped %d subtitle(s) that fall outside the timeline's range",
             skippedBounds))
     end
 
@@ -1797,15 +2130,15 @@ local function apply_subtitle_text(timelineItems, clipCount, subtitles, clipSubt
 
     if noFusionComp > 0 then
         print(string.format(
-            "[AutoSubs] %d of %d subtitle clips had no Fusion composition (GetFusionCompCount returned nil). Resolve either refused to place those clips or the template is incompatible with this Resolve version.",
+            "[CaptionCentre] %d of %d subtitle clips had no Fusion composition (GetFusionCompCount returned nil). Resolve either refused to place those clips or the template is incompatible with this Resolve version.",
             noFusionComp, clipCount))
     end
     if failed > 0 then
-        print(string.format("[AutoSubs] Failed to place %d of %d subtitles. First error: %s",
+        print(string.format("[CaptionCentre] Failed to place %d of %d subtitles. First error: %s",
             failed, clipCount, tostring(firstError)))
     end
 
-    print(string.format("[AutoSubs] Applied subtitle text to %d clips in %.3f seconds.", clipCount - failed,
+    print(string.format("[CaptionCentre] Applied subtitle text to %d clips in %.3f seconds.", clipCount - failed,
         os.clock() - startTime))
 
     return { failed = failed, total = clipCount, firstError = firstError, noFusionComp = noFusionComp }
@@ -1813,7 +2146,7 @@ end
 
 -- Add subtitles to the timeline using the specified template
 -- conflictMode: "replace" (delete existing), "skip" (write around conflicts), "new_track" (use new track), nil (default/old behavior)
--- presetSettings: optional opaque table of AutoSubs Caption macro input values
+-- presetSettings: optional opaque table of CaptionCentre Caption macro input values
 -- (captured via OpenPresetEdit/SavePresetEdit). Ignored for non-animated templates.
 function AddSubtitles(req)
     local filePath, trackIndex, templateName = req.filePath, req.trackIndex, req.templateName
@@ -1855,7 +2188,7 @@ function AddSubtitles(req)
 
             trackIndex = sanitize_track_index(timeline, trackIndex, markIn, markOut)
 
-            local frame_rate = tonumber(timeline:GetSetting("timelineFrameRate"))
+            local frame_rate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
             if not frame_rate then
                 return make_error("Failed to add subtitles", "Could not read the timeline frame rate")
             end
@@ -1904,7 +2237,7 @@ function AddSubtitles(req)
                     if isLocked then
                         pcall(timeline.SetTrackLock, timeline, "video", ti, false)
                         lockedTracks[ti] = true
-                        print("[AutoSubs] Temporarily unlocked video track " .. ti .. " for placement")
+                        print("[CaptionCentre] Temporarily unlocked video track " .. ti .. " for placement")
                     end
                 end
             end
@@ -1918,9 +2251,9 @@ function AddSubtitles(req)
             -- the good ones still land; dead handles are retried below.
             if not appendOk or type(timelineItems) ~= "table" or #timelineItems == 0 then
                 if not appendOk then
-                    print("[AutoSubs] Batch AppendToTimeline failed: " .. tostring(timelineItems))
+                    print("[CaptionCentre] Batch AppendToTimeline failed: " .. tostring(timelineItems))
                 else
-                    print("[AutoSubs] Batch AppendToTimeline returned no items; retrying per clip")
+                    print("[CaptionCentre] Batch AppendToTimeline returned no items; retrying per clip")
                 end
                 timelineItems = {}
                 for i, clip in ipairs(clipList) do
@@ -1935,7 +2268,7 @@ function AddSubtitles(req)
 
             for ti in pairs(lockedTracks) do
                 pcall(timeline.SetTrackLock, timeline, "video", ti, true)
-                print("[AutoSubs] Re-locked video track " .. ti)
+                print("[CaptionCentre] Re-locked video track " .. ti)
             end
 
             local anyPlaced = false
@@ -1984,7 +2317,7 @@ function AddSubtitles(req)
             end
             if #deadIndices > 0 then
                 print(string.format(
-                    "[AutoSubs] %d of %d appended clips are dead handles (blocked append), retrying on fresh video tracks",
+                    "[CaptionCentre] %d of %d appended clips are dead handles (blocked append), retrying on fresh video tracks",
                     #deadIndices, #clipList))
                 -- Each source track gets its own fresh retry track so retries
                 -- preserve speaker-track separation instead of folding every
@@ -2025,7 +2358,7 @@ function AddSubtitles(req)
                             retryTrack = nil
                         end
                         if not placed then
-                            print("[AutoSubs] Clip " .. i .. " could not be placed even on fresh tracks")
+                            print("[CaptionCentre] Clip " .. i .. " could not be placed even on fresh tracks")
                         end
                     end
                 end
@@ -2035,14 +2368,14 @@ function AddSubtitles(req)
                 for t = #createdTracks, 1, -1 do
                     local idx = createdTracks[t]
                     if not retryTrackUsed[idx] then
-                        local items = timeline:GetItemsInTrack("video", idx)
+                        local items = timeline:GetItemListInTrack("video", idx)
                         if items == nil or next(items) == nil then
                             timeline:DeleteTrack("video", idx)
                         end
                     end
                 end
                 if recovered > 0 then
-                    print(string.format("[AutoSubs] Recovered %d of %d blocked clips onto fresh video tracks",
+                    print(string.format("[CaptionCentre] Recovered %d of %d blocked clips onto fresh video tracks",
                         recovered, #deadIndices))
                 end
             end
@@ -2225,14 +2558,56 @@ local function track_index_of_item(timeline, target)
     return nil
 end
 
--- Export the frame under the playhead to a PNG in `exportDir` via Resolve's
--- own still export and return its path, or "" plus an error message. This
--- deliberately stays on the Resolve API: on Resolve 21.1 every route that
--- renders through the Fusion comp from a script state (Composition:Render,
--- RunScript, Execute) either does nothing or crashes Resolve.
+-- Wait up to `seconds` for Resolve to finish writing `path`.
+local function wait_for_file(path, seconds)
+    local deadline = os.time() + seconds
+    while not bmd.fileexists(path) and os.time() < deadline do
+        bmd.wait(0.1)
+    end
+    return bmd.fileexists(path) == true
+end
+
+-- Render one timeline frame straight to `outputPath` with Timeline.ExportFrame
+-- (added in Resolve 21.1.2: frameOffset is 0-based from the timeline start;
+-- ExportFrameOptions outputType 'file' writes filePath, format inferred from
+-- the extension; the result dict carries success / error). The preview
+-- response is a file path the app copies, and this Lua state cannot write a
+-- file itself, so the 'file' output is used rather than 'encodedString'.
+-- Returns true, or false plus the reason it is unavailable or failed.
+local function export_frame_to_file(timeline, frameOffset, outputPath)
+    local okFn, exportFrame = pcall(function() return timeline.ExportFrame end)
+    if not okFn or type(exportFrame) ~= "function" then
+        return false, "Timeline.ExportFrame is not available in this Resolve version"
+    end
+    local called, result = pcall(exportFrame, timeline, frameOffset, {
+        outputType = "file",
+        filePath = outputPath,
+    })
+    if not called then
+        return false, "Timeline.ExportFrame raised: " .. tostring(result)
+    end
+    if type(result) ~= "table" or result.success ~= true then
+        local reason = type(result) == "table" and result.error or result
+        return false, "Timeline.ExportFrame failed: " .. tostring(reason)
+    end
+    if not wait_for_file(outputPath, 5) then
+        return false, "Timeline.ExportFrame reported success but wrote no image at " .. outputPath
+    end
+    return true
+end
+
+-- Export the preview clip's middle frame to a PNG in `exportDir` and return
+-- its path, or "" plus an error message. Every other video track is disabled
+-- first so the still is the caption on black. Timeline.ExportFrame is tried
+-- first; when it is missing (before 21.1.2) or fails, the playhead is parked
+-- on the frame and Project.ExportCurrentFrameAsStill exports it from the
+-- viewer. This deliberately stays on the Resolve API: on Resolve 21.1 every
+-- route that renders through the Fusion comp from a script state
+-- (Composition:Render, RunScript, Execute) either does nothing or crashes
+-- Resolve.
 local function extract_frame(timeline, timelineItem, exportDir)
     local function debug_log(message)
-        print("[AutoSubs] " .. os.date("%H:%M:%S") .. " " .. tostring(message))
+        print("[CaptionCentre] " .. os.date("%H:%M:%S") .. " " .. tostring(message))
     end
 
     debug_log("enter")
@@ -2265,10 +2640,17 @@ local function extract_frame(timeline, timelineItem, exportDir)
             end
         end
 
+        debug_log("exporting frame " .. frame .. " with Timeline.ExportFrame")
+        local exportedDirect, directErr = export_frame_to_file(timeline, frame - timeline:GetStartFrame(), outputPath)
+        if exportedDirect then
+            return
+        end
+        debug_log(tostring(directErr) .. "; falling back to ExportCurrentFrameAsStill")
+
         -- Park the playhead mid clip so the viewer shows the settled caption.
-        local frameRate = tonumber(timeline:GetSetting("timelineFrameRate"))
+        local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
         local tc = timecode.timecode_from_frame_auto(frame, frameRate,
-            timeline:GetSetting("timelineDropFrameTimecode"))
+            timeline_setting(timeline, "timelineDropFrameTimecode"))
         if not timeline:SetCurrentTimecode(tc) then
             error("could not move the playhead to the preview clip")
         end
@@ -2281,11 +2663,7 @@ local function extract_frame(timeline, timelineItem, exportDir)
         if exported ~= true then
             error("ExportCurrentFrameAsStill returned " .. tostring(exported))
         end
-        local deadline = os.time() + 10
-        while not bmd.fileexists(outputPath) and os.time() < deadline do
-            bmd.wait(0.1)
-        end
-        if not bmd.fileexists(outputPath) then
+        if not wait_for_file(outputPath, 10) then
             error("still export produced no image at " .. outputPath)
         end
     end)
@@ -2305,11 +2683,11 @@ local function extract_frame(timeline, timelineItem, exportDir)
         local message = "could not re-enable video track(s) " .. table.concat(stuck, ", ")
             .. "; turn them back on in the timeline"
         if not ok then message = tostring(err) .. "; " .. message end
-        print("[AutoSubs] extract_frame: " .. message)
+        print("[CaptionCentre] extract_frame: " .. message)
         return "", message
     end
     if not ok then
-        print("[AutoSubs] extract_frame failed: " .. tostring(err))
+        print("[CaptionCentre] extract_frame failed: " .. tostring(err))
         return "", tostring(err)
     end
     return outputPath
@@ -2317,7 +2695,7 @@ end
 
 -- place example subtitle on timeline with theme and export frame
 -- `language` (optional): ISO code of the transcript this preview represents,
--- used for language-aware font fallback on the AutoSubs Caption macro.
+-- used for language-aware font fallback on the CaptionCentre Caption macro.
 function GeneratePreview(req)
     local speaker, templateName = req.speaker, req.templateName
     local presetSettings, exportDir, language = req.presetSettings, req.exportDir, req.language
@@ -2333,14 +2711,17 @@ function GeneratePreview(req)
 
     -- Resolve the template item
     local templateItem = get_template_item(rootFolder, templateName)
+    local importErr = nil
     if not templateItem then
         -- Template missing — trigger auto-import and retry
-        ensure_default_template(rootFolder)
+        local _
+        _, importErr = ensure_default_template(rootFolder)
         templateItem = get_template_item(rootFolder, templateName)
     end
     if not templateItem then
         return make_error("Failed to generate preview",
-            "Could not find subtitle template '" .. tostring(templateName) .. "' in media pool")
+            "Could not find subtitle template '" .. tostring(templateName) .. "' in media pool" ..
+            (importErr and ("; default template import: " .. importErr) or ""))
     end
 
     -- Add new track and place item at start of timeline (avoids overwriting existing clips)
@@ -2431,7 +2812,7 @@ end
 -- ---------------------------------------------------------------------------
 -- Caption-preset editing
 --
--- The AutoSubs animated caption macro exposes two helper scripts via
+-- The CaptionCentre animated caption macro exposes two helper scripts via
 -- `tool:GetData("GetInputValues")` and `tool:GetData("SetInputValues")`. We
 -- use these to let the user tweak preset parameters in Resolve's Fusion
 -- inspector and round-trip those values back into a JSON preset we store in
@@ -2451,18 +2832,18 @@ end
 -- ---------------------------------------------------------------------------
 
 -- Name given to the temporary track, so teardown can find it again by identity.
-local PRESET_EDIT_TRACK_NAME = "AutoSubs Preview"
+local PRESET_EDIT_TRACK_NAME = "CaptionCentre Preview"
 
 -- Stamped on the preview clip as a marker. The track name on its own is not
--- proof of ownership -- a user is free to have a track called "AutoSubs
+-- proof of ownership -- a user is free to have a track called "CaptionCentre
 -- Preview" -- and cleanup deletes whole tracks, so every clip has to say it is
 -- ours before anything is removed.
-local PRESET_EDIT_MARKER = "AutoSubsPresetEdit"
+local PRESET_EDIT_MARKER = "CaptionCentrePresetEdit"
 
 local function mark_preset_edit_item(timelineItem)
     pcall(function()
         timelineItem:AddMarker(0, "Blue", PRESET_EDIT_TRACK_NAME,
-            "Temporary AutoSubs preset preview clip", 1, PRESET_EDIT_MARKER)
+            "Temporary CaptionCentre preset preview clip", 1, PRESET_EDIT_MARKER)
     end)
 end
 
@@ -2580,7 +2961,7 @@ local function sweep_orphan_preset_edit_track(timeline)
     if presetEditSession ~= nil then return end
     local trackIndex = find_preset_edit_track(timeline)
     if not trackIndex then return end
-    print("[AutoSubs] Removing stranded '" .. PRESET_EDIT_TRACK_NAME .. "' track")
+    print("[CaptionCentre] Removing stranded '" .. PRESET_EDIT_TRACK_NAME .. "' track")
     pcall(function()
         local items = timeline:GetItemListInTrack("video", trackIndex)
         if items and #items > 0 then
@@ -2611,13 +2992,16 @@ function OpenPresetEdit(req)
         return { error = "Could not read the media pool" }
     end
     local templateItem = get_template_item(rootFolder, ANIMATED_CAPTION)
+    local importErr = nil
     if not templateItem then
         -- Template missing: trigger auto-import and retry.
-        ensure_default_template(rootFolder)
+        local _
+        _, importErr = ensure_default_template(rootFolder)
         templateItem = get_template_item(rootFolder, ANIMATED_CAPTION)
     end
     if not templateItem then
-        return { error = "Could not find '" .. ANIMATED_CAPTION .. "' template in media pool" }
+        return { error = "Could not find '" .. ANIMATED_CAPTION .. "' template in media pool" ..
+            (importErr and ("; default template import: " .. importErr) or "") }
     end
 
     -- Read before the protected block so the failure path below can restore
@@ -2656,11 +3040,11 @@ function OpenPresetEdit(req)
         local parked = false
         local clipStart = timelineItem:GetStart()
         local clipEnd = timelineItem:GetEnd()
-        local frameRate = tonumber(timeline:GetSetting("timelineFrameRate")) or fps
+        local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate")) or fps
         if clipStart and clipEnd and clipEnd > clipStart then
             local centreFrame = math.floor((clipStart + clipEnd) / 2)
             local tc = timecode.timecode_from_frame_auto(centreFrame, frameRate,
-                timeline:GetSetting("timelineDropFrameTimecode"))
+                timeline_setting(timeline, "timelineDropFrameTimecode"))
             parked = timeline:SetCurrentTimecode(tc) and true or false
         end
         if not parked then
@@ -2668,7 +3052,7 @@ function OpenPresetEdit(req)
         end
 
         local comp = timelineItem:GetFusionCompByIndex(1)
-        local tool = comp and comp:FindTool("AutoSubs")
+        local tool = comp and comp:FindTool(caption_style.TOOL_NAME)
 
         -- Seed with the preset's current look so editing starts from it
         -- rather than from the macro defaults. caption_style owns reading and
@@ -2710,7 +3094,7 @@ function SavePresetEdit(req)
     local tool = presetEditSession.tool
     if not tool then
         teardown_preset_edit_session()
-        return { error = "AutoSubs tool not found in the preview composition" }
+        return { error = "CaptionCentre tool not found in the preview composition" }
     end
 
     local settings = nil
@@ -2747,7 +3131,7 @@ function SavePresetEdit(req)
             previewError = tostring(result)
         end
         if previewError then
-            print("[AutoSubs] Preset preview render failed: " .. tostring(previewError))
+            print("[CaptionCentre] Preset preview render failed: " .. tostring(previewError))
         end
     end
 

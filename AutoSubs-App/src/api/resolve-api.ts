@@ -158,7 +158,7 @@ export interface ConflictInfo {
 
 export type ConflictMode = 'replace' | 'skip' | 'new_track' | null;
 
-// Emitted by the Resolve Lua server when the AutoSubs Caption macro's default
+// Emitted by the Resolve Lua server when the CaptionCentre Caption macro's default
 // font was auto-swapped to something that supports the transcript's script
 // (e.g. Japanese). `to` is null when the script is known but no candidate font
 // is installed on the host (`missing: true`) so the UI can warn the user.
@@ -298,7 +298,7 @@ export interface PresetEditSaveResult {
 
 /**
  * Opens a caption for editing in Resolve: adds a temporary video track, drops
- * an AutoSubs Caption clip on it, seeds it with `initialSettings` and parks the
+ * a CaptionCentre Caption clip on it, seeds it with `initialSettings` and parks the
  * playhead over the middle of the clip. Resolve stays on whichever page the
  * user was on; the inspector shows the macro's controls either way.
  *

@@ -3,16 +3,17 @@ import type { CaptionPreset, CaptionStyle, Template } from "@/types";
 /**
  * Display name of the bundled Fusion macro template in Resolve's media pool.
  *
- * The clip itself is versioned ("AutoSubs Caption 2026-01-01"); the Lua server
- * maps this display name onto whichever version is installed, so this is the
- * only form the frontend ever needs to know.
+ * The clip itself is versioned ("CaptionCentre Caption cc-2026-11-24"); the Lua
+ * server maps this display name onto whichever version is installed, so this is
+ * the only form the frontend ever needs to know. Must match
+ * `caption_style.DISPLAY_NAME` in `modules/caption_style.lua`.
  */
-export const AUTOSUBS_CAPTION_TEMPLATE = "AutoSubs Caption";
+export const AUTOSUBS_CAPTION_TEMPLATE = "CaptionCentre Caption";
 
 /** What the Lua server needs in order to place captions for a given style. */
 export interface ResolvedCaptionStyle {
     templateName: string;
-    /** Macro input values. Only meaningful for the AutoSubs macro. */
+    /** Macro input values. Only meaningful for the CaptionCentre macro. */
     presetSettings?: Record<string, unknown>;
 }
 
@@ -67,6 +68,6 @@ export function isStyleAvailable(
     return templates.some((template) => template.value === style.templateName);
 }
 
-/** True when this template entry is the bundled AutoSubs macro. */
+/** True when this template entry is the bundled CaptionCentre macro. */
 export const isAutoSubsTemplate = (template: Template) =>
     template.value === AUTOSUBS_CAPTION_TEMPLATE;

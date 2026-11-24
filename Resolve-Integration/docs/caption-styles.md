@@ -3,7 +3,7 @@
 AutoSubs can put two different kinds of caption on a Resolve timeline, and most
 of the integration's complexity comes from supporting both.
 
-| | AutoSubs Caption (bundled Fusion macro) | Resolve Text+ / Fusion title |
+| | CaptionCentre Caption (bundled Fusion macro) | Resolve Text+ / Fusion title |
 |---|---|---|
 | Word by word highlight | Yes | No |
 | In and out animation | Yes | No |
@@ -54,7 +54,7 @@ thumbnail). Three endpoints, one per user action:
 | `SavePresetEdit` | Reads the values, renders the thumbnail, closes the session |
 | `CancelPresetEdit` | Closes the session, changes nothing |
 
-The temporary track is named `AutoSubs Preview` and is found by that name at
+The temporary track is named `CaptionCentre Preview` and is found by that name at
 teardown, never by a remembered track index, which would go stale as soon as the
 user added or removed a track mid session. Teardown also refuses to touch a
 timeline that is not the one the clip was added to, and a track stranded by a
@@ -97,10 +97,10 @@ irm https://raw.githubusercontent.com/tmoroney/fusion-setting-highlighter/master
 
 ### Editing the Macro
 
-You need a Fusion text clip on the timeline to open in the Fusion page. The easiest starting point is the "AutoSubs Caption" clip in the **AutoSubs** bin in your media pool:
+You need a Fusion text clip on the timeline to open in the Fusion page. The easiest starting point is the "CaptionCentre Caption" clip in the **CaptionCentre** bin in your media pool:
 
 1. If the bin isn't in your media pool, drag `AutoSubs-App/src-tauri/resources/caption-bin.drb` into the media pool to import it.
-2. Drag the **AutoSubs Caption** clip from the bin onto the timeline.
+2. Drag the **CaptionCentre Caption** clip from the bin onto the timeline.
 3. Double-click the clip to open it in the Fusion page.
 4. Delete the existing macro node.
 5. Drag `autosubs-macro.setting` into the Fusion page — it appears as a node and is ready to edit.
