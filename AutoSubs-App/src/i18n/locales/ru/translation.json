@@ -541,13 +541,6 @@
     "status": {
       "disconnected": "Нет подключения"
     },
-    "update": {
-      "downloading": "Загрузка обновления",
-      "installing": "Установка обновления",
-      "restarting": "Перезапуск AutoSubs",
-      "installUpdateNow": "Установить и перезапустить",
-      "newVersionAvailable": "Доступно обновление"
-    },
     "resolve": {
       "productName": "DaVinci Resolve",
       "description": "Интеграция через Workspace Scripts",

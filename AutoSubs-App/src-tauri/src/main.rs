@@ -5,11 +5,7 @@ use serde_json::json;
 use std::time::Duration;
 use tauri::{Manager, RunEvent};
 use tauri::Emitter; // for app.emit
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
-use std::sync::Arc;
-use tokio::sync::Notify;
-use tauri_plugin_updater::UpdaterExt;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 // Import plugins
 use tauri_plugin_fs::init as fs_plugin;
@@ -161,19 +157,6 @@ fn setup_proxy_env() {
 #[cfg(not(target_os = "windows"))]
 fn setup_proxy_env() {}
 
-
-#[cfg(target_os = "linux")]
-fn is_newer_version(latest: &str, current: &str) -> bool {
-    let parse = |s: &str| -> Option<(u32, u32, u32)> {
-        let parts: Vec<u32> = s.trim_start_matches('v')
-            .split('.')
-            .filter_map(|p| p.parse().ok())
-            .collect();
-        if parts.len() >= 3 { Some((parts[0], parts[1], parts[2])) } else { None }
-    };
-    matches!((parse(latest), parse(current)), (Some(l), Some(c)) if l > c)
-}
-
 /// If a Resolve server is already running (e.g. from a previous app session
 /// or before a restart), ask it to hot-reload when its version differs from
 /// the app's version. This lets updated Lua code take effect without forcing
@@ -235,13 +218,6 @@ async fn ensure_resolve_server_is_current(app_version: &str) {
         "Resolve server did not report version {} after reload",
         app_version
     );
-}
-
-struct InstallSignal(Arc<Notify>);
-
-#[tauri::command]
-fn trigger_install_update(state: tauri::State<InstallSignal>) {
-    state.0.notify_one();
 }
 
 /// Build the main GUI window programmatically.
@@ -416,7 +392,6 @@ fn main() {
     }
 
     let mut builder = tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .plugin(StoreBuilder::default().build())
@@ -583,107 +558,6 @@ fn main() {
                 ensure_resolve_server_is_current(&app_version).await;
             });
 
-            // Check for updates in the background on startup
-            let install_signal = Arc::new(Notify::new());
-            app.manage(InstallSignal(install_signal.clone()));
-
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                #[cfg(target_os = "linux")]
-                {
-                    // The Tauri updater only supports AppImage on Linux; we distribute .deb and
-                    // Flatpak instead. Fetch latest.json ourselves and emit a link for the user.
-                    let current = handle.package_info().version.to_string();
-                    let endpoint = "https://github.com/tmoroney/auto-subs/releases/latest/download/latest.json";
-                    if let Ok(client) = reqwest::Client::builder()
-                        .timeout(Duration::from_secs(10))
-                        .build()
-                    {
-                        if let Ok(resp) = client.get(endpoint).send().await {
-                            if let Ok(body) = resp.json::<serde_json::Value>().await {
-                                if let Some(latest) = body.get("version").and_then(|v| v.as_str()) {
-                                    if is_newer_version(latest, &current) {
-                                        let _ = handle.emit("update-available-link", json!({ "version": latest }));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                #[cfg(not(target_os = "linux"))]
-                if let Ok(builder) = handle.updater_builder().build() {
-                  if let Ok(Some(info)) = builder.check().await {
-                    let title = "Update available".to_string();
-                    let message = format!("Version {} is available.\nInstall now?", info.version);
-                    let handle_for_cb = handle.clone();
-                    handle
-                      .dialog()
-                      .message(message)
-                      .title(title)
-                      .buttons(MessageDialogButtons::OkCancelCustom("Install".to_string(), "Later".to_string()))
-                      .show(move |should_update| {
-                        if should_update {
-                          let handle_for_dl = handle_for_cb.clone();
-                          let signal = install_signal.clone();
-                          tauri::async_runtime::spawn(async move {
-                            if let Ok(builder2) = handle_for_dl.updater_builder().build() {
-                              if let Ok(Some(update2)) = builder2.check().await {
-                                let downloaded = Arc::new(AtomicU64::new(0));
-                                let handle_progress = handle_for_dl.clone();
-
-                                let bytes = match update2
-                                  .download(
-                                    move |chunk, total| {
-                                      let prev = downloaded.fetch_add(chunk as u64, AtomicOrdering::Relaxed);
-                                      let current = prev + chunk as u64;
-                                      let percentage = total.map(|t| if t > 0 { (current as f64 / t as f64 * 100.0).min(100.0) } else { 0.0 }).unwrap_or(0.0);
-                                      let _ = handle_progress.emit("update-progress", json!({
-                                        "percentage": percentage,
-                                        "downloaded": current,
-                                        "total": total.unwrap_or(0)
-                                      }));
-                                    },
-                                    || {},
-                                  )
-                                  .await
-                                {
-                                  Ok(bytes) => bytes,
-                                  Err(e) => {
-                                    tracing::error!("Update download failed: {}", e);
-                                    let _ = handle_for_dl.emit("update-error", json!({ "error": e.to_string() }));
-                                    return;
-                                  }
-                                };
-
-                                let _ = handle_for_dl.emit("update-ready", json!({}));
-                                signal.notified().await;
-
-                                let _ = handle_for_dl.emit("update-installing", json!({}));
-                                if let Err(e) = update2.install(bytes) {
-                                  tracing::error!("Update install failed: {}", e);
-                                  let _ = handle_for_dl.emit("update-error", json!({ "error": e.to_string() }));
-                                  return;
-                                }
-
-                                // Ask the running Resolve server (if any) to hot-reload
-                                // into the new Lua code before the app restarts, so the
-                                // user does not have to relaunch the AutoSubs script.
-                                if let Err(e) = resolve_bridge::reload_resolve_server().await {
-                                  tracing::warn!("Failed to reload Resolve server during update: {}", e);
-                                }
-
-                                let _ = handle_for_dl.emit("update-restarting", json!({}));
-                                handle_for_dl.restart();
-                              }
-                            }
-                          });
-                        }
-                      });
-                  }
-                }
-            });
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -702,7 +576,6 @@ fn main() {
             resolve_bridge::resolve_bridge,
             ensure_caption_preview_dir,
             adobe_bridge::send_to_adobe,
-            trigger_install_update,
             audio_preprocess::extract_audio_peaks,
             cli::cli_command_status,
             cli::install_cli_command,
