@@ -164,10 +164,10 @@ end
 -- input of time in seconds
 function JumpToTime(seconds)
     local timeline = project:GetCurrentTimeline()
-    local frameRate = tonumber(timeline:GetSetting("timelineFrameRate"))
+    local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
     local frames = to_frames(seconds, frameRate) + timeline:GetStartFrame() + 1
     local tc = timecode.timecode_from_frame_auto(frames, frameRate,
-        timeline:GetSetting("timelineDropFrameTimecode"))
+        timeline_setting(timeline, "timelineDropFrameTimecode"))
     timeline:SetCurrentTimecode(tc)
 end
 
@@ -231,11 +231,36 @@ local function call_api(obj, method, ...)
     return result
 end
 
--- GetClipProperty(key) can fail on clips that Resolve has not fully resolved
--- yet. Always query a single key: the no-argument form builds a full property
--- dict per clip, which is what made media pool scans expensive.
+-- MediaPoolItem.GetClipProperty(name) is a deprecated calling convention in
+-- the 21.2 scripting README ("Use GetClipProperty() instead, which returns a
+-- dict of all clip properties, and index into the result"). Building that
+-- dict costs more than one key did, so name lookups, which are most of them,
+-- use MediaPoolItem.GetName() ("Returns the clip name") instead, and only
+-- the other keys read the dict. Both calls can fail on clips Resolve has not
+-- fully resolved yet, hence call_api.
+local function clip_properties(clip)
+    local props = call_api(clip, "GetClipProperty")
+    if type(props) == "table" then
+        return props
+    end
+    return nil
+end
+
+local function clip_name(clip)
+    local name = call_api(clip, "GetName")
+    if type(name) == "string" then
+        return name
+    end
+    local props = clip_properties(clip)
+    return props and props["Clip Name"]
+end
+
 local function clip_property(clip, key)
-    return call_api(clip, "GetClipProperty", key)
+    if key == "Clip Name" then
+        return clip_name(clip)
+    end
+    local props = clip_properties(clip)
+    return props and props[key]
 end
 
 local function walk_media_pool(folder, onClip)
@@ -416,12 +441,13 @@ get_templates = function(force)
     local hasAnimated = ensure_default_template(rootFolder) ~= nil
 
     walk_media_pool(rootFolder, function(clip)
-        -- Filter on Type first: a single-key lookup per clip instead of a
-        -- full GetClipProperty() dict for every clip in the pool.
-        if not is_matching_title(clip_property(clip, "Type")) then
+        -- One property dict per clip gives both the Type filter and the name
+        -- (the keyed GetClipProperty(name) form is deprecated).
+        local props = clip_properties(clip)
+        if not props or not is_matching_title(props["Type"]) then
             return
         end
-        local clipName = clip_property(clip, "Clip Name")
+        local clipName = props["Clip Name"] or clip_name(clip)
         if clipName == nil then
             return
         end
@@ -459,7 +485,7 @@ function GetTimelineInfo()
         timelineInfo = {
             name = timeline:GetName(),
             timelineId = timeline:GetUniqueId(),
-            timelineStart = timeline:GetStartFrame() / timeline:GetSetting("timelineFrameRate"),
+            timelineStart = timeline:GetStartFrame() / timeline_setting(timeline, "timelineFrameRate"),
             projectName = project:GetName(),
             -- Two projects can share a name, so anything caching per project
             -- needs the id. Older Resolve builds have no GetUniqueId on
@@ -1413,7 +1439,7 @@ function CheckTrackConflicts(req)
         return { hasConflicts = false, error = "No active timeline" }
     end
     local timelineStart = timeline:GetStartFrame()
-    local frame_rate = timeline:GetSetting("timelineFrameRate")
+    local frame_rate = timeline_setting(timeline, "timelineFrameRate")
 
     -- Subtitle data arrives decoded on the request (the app reads the file
     -- itself); filePath only identifies which transcript it came from.
@@ -1542,7 +1568,7 @@ end
 local function template_frame_rate_of(templateItem, timeline)
     local fps = tonumber(clip_property(templateItem, "FPS"))
     if not fps then
-        fps = tonumber(call_api(timeline, "GetSetting", "timelineFrameRate"))
+        fps = tonumber(timeline_setting(timeline, "timelineFrameRate"))
     end
     return fps or 24
 end
@@ -1728,7 +1754,7 @@ local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpea
     local stats = { scanned = 0, failed = 0, migrated = 0 }
     local expectedByFrame = {}
     local timelineStart = timeline:GetStartFrame()
-    local frameRate = tonumber(timeline:GetSetting("timelineFrameRate"))
+    local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
 
     -- Legacy animated captions do not have hidden tags. Index the current
     -- transcript by start frame so matching clips can be tagged on first use.
@@ -2039,7 +2065,7 @@ function AddSubtitles(req)
 
             trackIndex = sanitize_track_index(timeline, trackIndex, markIn, markOut)
 
-            local frame_rate = tonumber(timeline:GetSetting("timelineFrameRate"))
+            local frame_rate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
             if not frame_rate then
                 return make_error("Failed to add subtitles", "Could not read the timeline frame rate")
             end
@@ -2219,7 +2245,7 @@ function AddSubtitles(req)
                 for t = #createdTracks, 1, -1 do
                     local idx = createdTracks[t]
                     if not retryTrackUsed[idx] then
-                        local items = timeline:GetItemsInTrack("video", idx)
+                        local items = timeline:GetItemListInTrack("video", idx)
                         if items == nil or next(items) == nil then
                             timeline:DeleteTrack("video", idx)
                         end
@@ -2450,9 +2476,9 @@ local function extract_frame(timeline, timelineItem, exportDir)
         end
 
         -- Park the playhead mid clip so the viewer shows the settled caption.
-        local frameRate = tonumber(timeline:GetSetting("timelineFrameRate"))
+        local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
         local tc = timecode.timecode_from_frame_auto(frame, frameRate,
-            timeline:GetSetting("timelineDropFrameTimecode"))
+            timeline_setting(timeline, "timelineDropFrameTimecode"))
         if not timeline:SetCurrentTimecode(tc) then
             error("could not move the playhead to the preview clip")
         end
@@ -2840,11 +2866,11 @@ function OpenPresetEdit(req)
         local parked = false
         local clipStart = timelineItem:GetStart()
         local clipEnd = timelineItem:GetEnd()
-        local frameRate = tonumber(timeline:GetSetting("timelineFrameRate")) or fps
+        local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate")) or fps
         if clipStart and clipEnd and clipEnd > clipStart then
             local centreFrame = math.floor((clipStart + clipEnd) / 2)
             local tc = timecode.timecode_from_frame_auto(centreFrame, frameRate,
-                timeline:GetSetting("timelineDropFrameTimecode"))
+                timeline_setting(timeline, "timelineDropFrameTimecode"))
             parked = timeline:SetCurrentTimecode(tc) and true or false
         end
         if not parked then

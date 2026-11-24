@@ -41,6 +41,13 @@ end
 -- ---------------------------------------------------------------------------
 -- Timeline / media pool mocks
 -- ---------------------------------------------------------------------------
+-- Calls to API forms the 21.2 README lists as deprecated. Every mock below
+-- records them here; the "no deprecated calls" scenario checks it stays empty.
+local deprecatedCalls = {}
+local function note_deprecated(name)
+    deprecatedCalls[#deprecatedCalls + 1] = name
+end
+
 local function dead_handle()
     return setmetatable({}, { __index = function() return function() return nil end end })
 end
@@ -73,8 +80,12 @@ local function make_timeline(opts)
     function tl:GetStartFrame() return self.startFrame end
     function tl:GetEndFrame() return self.endFrame end
     function tl:GetSetting(k)
+        note_deprecated("Timeline.GetSetting")
         if k == "timelineFrameRate" then return tostring(self.frameRate) end
         if k == "timelineDropFrameTimecode" then return "0" end
+    end
+    function tl:GetSettings()
+        return { timelineFrameRate = self.frameRate, timelineDropFrameTimecode = "0" }
     end
     function tl:GetTrackCount() return #self.tracks end
     function tl:AddTrack()
@@ -97,6 +108,7 @@ local function make_timeline(opts)
         return list
     end
     function tl:GetItemsInTrack(_, idx)
+        note_deprecated("Timeline.GetItemsInTrack")
         local track = self.tracks[idx]
         if not track then return nil end
         if #track.items == 0 then return nil end
@@ -133,12 +145,19 @@ local function make_media_pool(timeline, opts)
     for k, v in pairs(opts) do mp[k] = v end
 
     -- Simple pool: root folder holds one template clip.
+    local templateClipName = opts.templateName or "AutoSubs Caption 2026-09-17"
     local templateClip = {
         GetClipProperty = function(_, k)
-            if k == "Clip Name" then return opts.templateName or "AutoSubs Caption 2026-09-17" end
-            if k == "FPS" then return tostring(mp.templateFPS) end
-            if k == "Type" then return "Generator" end
+            local props = {
+                ["Clip Name"] = templateClipName,
+                FPS = tostring(mp.templateFPS),
+                Type = "Generator",
+            }
+            if k == nil then return props end
+            note_deprecated("MediaPoolItem.GetClipProperty(key)")
+            return props[k]
         end,
+        GetName = function() return templateClipName end,
         GetUniqueId = function() return "tpl-1" end,
     }
     mp.templateClip = templateClip
@@ -867,6 +886,17 @@ do
         tostring(prog and prog.progress))
     r:finish_job(res.pid)
     GetExportProgress()
+end
+
+-- D1: no deprecated calling conventions anywhere in the scenarios above
+-- (Timeline.GetSetting(name), GetItemsInTrack, GetClipProperty(name)).
+do
+    GetTemplates(true)
+    local seen = {}
+    for _, name in ipairs(deprecatedCalls) do seen[name] = (seen[name] or 0) + 1 end
+    local list = {}
+    for name, n in pairs(seen) do list[#list + 1] = name .. " x" .. n end
+    check(#deprecatedCalls == 0, "no deprecated Resolve API calls", table.concat(list, ", "))
 end
 
 -- W1: Moving a word marker before the preceding word's stored end survives
