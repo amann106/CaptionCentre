@@ -202,4 +202,7 @@ def uninstall():
 
 
 if __name__ == "__main__":
-    {"install": install, "respond": respond, "verify": verify, "uninstall": uninstall}[sys.argv[1]]()
+    if sys.argv[1] == "respond" and len(sys.argv) > 2:
+        respond(int(sys.argv[2]))
+    else:
+        {"install": install, "respond": respond, "verify": verify, "uninstall": uninstall}[sys.argv[1]]()
