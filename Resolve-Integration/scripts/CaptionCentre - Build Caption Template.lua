@@ -288,15 +288,11 @@ local function install_macro(resolve_, item)
         return nil, "could not remove the title's existing tools"
     end
 
-    local function paste()
-        local pasted = comp:Paste(MACRO)
-        if not pasted then
-            pasted = comp:Paste(bmd.readstring(MACRO))
-        end
-        return pasted
-    end
-    -- On a freshly started Resolve (first Fusion page visit) Paste can report
-    -- success before the tools show up, so give them a few seconds.
+    -- Paste can report success and add nothing (seen on 21.2 with the raw
+    -- text), and tools can show up a moment after it returns. Try the parsed
+    -- table (Comp:Paste's documented argument) first, then the raw text, and
+    -- give each a few seconds to land. A later attempt only runs when the
+    -- earlier one added nothing at all, so two pastes can never clash.
     local function wait_for_macro()
         local deadline = os.time() + 5
         repeat
@@ -307,16 +303,26 @@ local function install_macro(resolve_, item)
         return nil
     end
 
-    if not paste() then
-        return nil, "Fusion rejected the macro paste"
+    local parsed = bmd.readstring(MACRO)
+    if type(parsed) ~= "table" then
+        log("  bmd.readstring could not parse the macro (" .. type(parsed) .. ")")
     end
-    local macroTool = wait_for_macro()
-    if not macroTool and #tool_names(comp) <= 1 then
-        -- Nothing but MediaOut1 arrived: the paste was dropped, so a second
-        -- one cannot clash with the first.
-        log("  The paste did not land; pasting again")
-        if paste() then
-            macroTool = wait_for_macro()
+    local attempts = {
+        { label = "parsed table", value = type(parsed) == "table" and parsed or nil },
+        { label = "raw text", value = MACRO },
+    }
+    local macroTool
+    for _, attempt in ipairs(attempts) do
+        if attempt.value ~= nil then
+            local ok, pasted = pcall(function() return comp:Paste(attempt.value) end)
+            log(string.format("  Paste (%s) returned %s", attempt.label,
+                ok and tostring(pasted) or ("error: " .. tostring(pasted))))
+            if ok and pasted then
+                macroTool = wait_for_macro()
+            end
+            if macroTool or #tool_names(comp) > 1 then
+                break
+            end
         end
     end
     local mediaOut = comp:FindTool("MediaOut1")
