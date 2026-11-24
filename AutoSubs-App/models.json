@@ -121,61 +121,61 @@
     {
       "id": "tiny",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "tiny" },
+      "source": { "type": "whisper-ggml", "model": "tiny", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21" },
       "ui": {"size": "80MB", "ramMb": 1024, "accuracy": 1, "speed": 5, "image": "hummingbird.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "tiny.en",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "tiny.en" },
+      "source": { "type": "whisper-ggml", "model": "tiny.en", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f" },
       "ui": {"size": "80MB", "ramMb": 1024, "accuracy": 1, "speed": 5, "image": "hummingbird.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "base",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "base" },
+      "source": { "type": "whisper-ggml", "model": "base", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe" },
       "ui": {"size": "150MB", "ramMb": 1024, "accuracy": 1, "speed": 4, "image": "otter.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "base.en",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "base.en" },
+      "source": { "type": "whisper-ggml", "model": "base.en", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002" },
       "ui": {"size": "150MB", "ramMb": 1024, "accuracy": 1, "speed": 4, "image": "otter.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "small",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "small" },
+      "source": { "type": "whisper-ggml", "model": "small", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b" },
       "ui": {"size": "480MB", "ramMb": 2048, "accuracy": 3, "speed": 4, "image": "fox.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "small.en",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "small.en" },
+      "source": { "type": "whisper-ggml", "model": "small.en", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d" },
       "ui": {"size": "480MB", "ramMb": 2048, "accuracy": 3.5, "speed": 4, "image": "fox.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "medium",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "medium" },
+      "source": { "type": "whisper-ggml", "model": "medium", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208" },
       "ui": {"size": "1.5GB", "ramMb": 5120, "accuracy": 4, "speed": 2, "image": "bear.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "medium.en",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "medium.en" },
+      "source": { "type": "whisper-ggml", "model": "medium.en", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356" },
       "ui": {"size": "1.5GB", "ramMb": 5120, "accuracy": 5, "speed": 2, "image": "bear.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "large-v3-turbo",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "large-v3-turbo" },
+      "source": { "type": "whisper-ggml", "model": "large-v3-turbo", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69" },
       "ui": {"size": "1.6GB", "ramMb": 6144, "accuracy": 4.5, "speed": 3, "bestFor": ["es", "it", "pt", "en", "pl", "ja", "de", "ru", "nl", "fr", "uk", "tr"], "image": "phoenix.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "large-v3",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "large-v3" },
+      "source": { "type": "whisper-ggml", "model": "large-v3", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1", "sha256": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2" },
       "ui": {"size": "3.1GB", "ramMb": 10240, "accuracy": 5, "speed": 1, "bestFor": ["es", "it", "ko", "pt", "en", "pl", "ca", "ja", "de", "ru", "nl", "fr", "id", "uk", "tr", "ms", "sv", "zh", "fi", "no"], "image": "elephant.png", "languageSupport": {"kind": "multilingual"}}
     },
     {

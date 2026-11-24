@@ -95,27 +95,21 @@ impl ModelManager {
         let needs_coreml = cfg!(target_os = "macos");
         #[cfg(not(feature = "coreml"))]
         let needs_coreml = false;
+        let main_scale = if needs_coreml { 70.0 } else { 100.0 };
 
-        let model_path = if needs_coreml {
-            // 0..70 for main model
-            self.ensure_hub_model(
-                "ggerganov/whisper.cpp",
-                &filename,
-                progress,
-                is_cancelled,
-                0.0,
-                70.0,
-                "progressSteps.prepare.asr",
-            )
-            .await?
+        let model_path = if let Some(pin) = manifest::whisper_pin(model) {
+            // Models listed in models.json are pinned to a commit and hash-checked.
+            self.ensure_pinned_whisper_bin(model, pin, progress, is_cancelled, 0.0, main_scale)
+                .await?
         } else {
+            // Ad-hoc model names (CLI `--model`) that the manifest doesn't list.
             self.ensure_hub_model(
-                "ggerganov/whisper.cpp",
+                WHISPER_REPO_ID,
                 &filename,
                 progress,
                 is_cancelled,
                 0.0,
-                100.0,
+                main_scale,
                 "progressSteps.prepare.asr",
             )
             .await?
@@ -127,34 +121,24 @@ impl ModelManager {
             if cfg!(target_os = "macos") {
                 let coreml_file = format!("ggml-{}-encoder.mlmodelc.zip", model);
 
-                // Fast path: if the extracted CoreML encoder directory already exists in cache,
-                // skip downloading the zip entirely.
+                // Fast path: whisper.cpp looks for the CoreML encoder beside the
+                // .bin, so if it is already extracted there, skip the zip entirely.
                 let extracted_name = coreml_file.trim_end_matches(".zip");
-                if let Ok(cache_root) = self.model_cache_dir() {
-                    let base = cache_root
-                        .join("models--ggerganov--whisper.cpp")
-                        .join("snapshots");
-                    if base.exists() {
-                        if let Ok(entries) = fs::read_dir(&base) {
-                            for entry in entries.flatten() {
-                                let snap = entry.path();
-                                if !snap.is_dir() { continue; }
-                                let extracted_path = snap.join(extracted_name);
-                                if extracted_path.exists() {
-                                    // Do NOT emit progress here to avoid starting progress
-                                    // when everything is already cached.
-                                    return Ok(model_path);
-                                }
-                            }
-                        }
-                    }
+                let model_dir = model_path
+                    .parent()
+                    .ok_or_else(|| eyre!("Failed to get parent directory for whisper model"))?
+                    .to_path_buf();
+                if model_dir.join(extracted_name).exists() {
+                    // Do NOT emit progress here to avoid starting progress
+                    // when everything is already cached.
+                    return Ok(model_path);
                 }
 
                 // 70..90 for the CoreML archive download. If it fails (e.g., network), log and continue
                 // with the main model instead of failing the entire operation.
                 let coreml_zip_path = match self
                     .ensure_hub_model(
-                        "ggerganov/whisper.cpp",
+                        WHISPER_REPO_ID,
                         &coreml_file,
                         progress,
                         is_cancelled,
@@ -178,10 +162,8 @@ impl ModelManager {
                 // Progress at 90% (download done, start extracting)
                 if let Some(cb) = progress { cb(90, ProgressType::Prepare, "progressSteps.prepare.asr"); }
 
-                // Extract to same directory as the cached zip
-                let extract_dir = coreml_zip_path
-                    .parent()
-                    .ok_or_else(|| eyre!("Failed to get parent directory for CoreML zip"))?;
+                // Extract beside the model file, where whisper.cpp looks for it.
+                let extract_dir = model_dir.as_path();
                 let extracted_name = coreml_file.trim_end_matches(".zip");
                 let extracted_path = extract_dir.join(extracted_name);
 
@@ -228,6 +210,47 @@ impl ModelManager {
     }
 
 
+    /// `(dir, file)` for a pinned whisper model:
+    /// `<cache>/whisper/<model>-<revision>/ggml-<model>.bin`. Keying the
+    /// directory by revision means a pin bump downloads fresh weights.
+    fn pinned_whisper_paths(&self, model: &str, pin: manifest::WhisperPin<'_>) -> Result<(PathBuf, PathBuf)> {
+        let dir = self
+            .model_cache_dir()?
+            .join("whisper")
+            .join(format!("{model}-{}", pin.revision));
+        let file = dir.join(format!("ggml-{model}.bin"));
+        Ok((dir, file))
+    }
+
+    /// Download `ggml-<model>.bin` from `ggerganov/whisper.cpp` at the pinned
+    /// commit and keep it only if its SHA-256 matches the manifest. The file is
+    /// downloaded under a temporary name and renamed into place after the hash
+    /// check, so a file at the final path has always been verified; a mismatch
+    /// deletes the download and fails.
+    async fn ensure_pinned_whisper_bin(
+        &self,
+        model: &str,
+        pin: manifest::WhisperPin<'_>,
+        progress: Option<&LabeledProgressFn>,
+        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
+        offset: f32,
+        scale: f32,
+    ) -> Result<PathBuf> {
+        let (dir, dest) = self.pinned_whisper_paths(model, pin)?;
+        if validate_model_file(&dest).is_ok() {
+            return Ok(dest);
+        }
+        let hf_endpoint =
+            std::env::var("HF_ENDPOINT").unwrap_or_else(|_| "https://huggingface.co".to_string());
+        let url = format!(
+            "{}/{WHISPER_REPO_ID}/resolve/{}/ggml-{model}.bin",
+            hf_endpoint.trim_end_matches('/'),
+            pin.revision
+        );
+        download_verified(&dir, &dest, &url, pin.sha256, progress, is_cancelled, offset, scale).await?;
+        Ok(dest)
+    }
+
     /// Generic entry point: ensure the model described by a manifest entry is
     /// present in the cache, downloading if needed, and return the directory (or
     /// model dir) to hand to the engine loader.
@@ -245,7 +268,7 @@ impl ModelManager {
         is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
     ) -> Result<PathBuf> {
         match &entry.source {
-            Source::WhisperGgml { model } => {
+            Source::WhisperGgml { model, .. } => {
                 self.ensure_whisper_model(model, progress, is_cancelled).await
             }
             Source::Hf { repo, files } => {
@@ -901,7 +924,13 @@ impl ModelManager {
 
         for entry in &manifest::MANIFEST.models {
             let present = match &entry.source {
-                Source::WhisperGgml { model } => {
+                Source::WhisperGgml { model, .. } if manifest::whisper_pin(model).is_some() => {
+                    let pin = manifest::whisper_pin(model).expect("checked by the match guard");
+                    let (_, dest) = self.pinned_whisper_paths(model, pin)?;
+                    // Only a hash-checked download is ever renamed to `dest`.
+                    validate_model_file(&dest).is_ok()
+                }
+                Source::WhisperGgml { model, .. } => {
                     let filename = format!("ggml-{model}.bin");
                     // Validate (not just existence) so a stale/corrupt/partial file left by
                     // a previous interrupted download isn't reported as cached — otherwise
@@ -984,7 +1013,7 @@ impl ModelManager {
         }
         match manifest::get(model_name) {
             Some(entry) => match &entry.source {
-                Source::WhisperGgml { model } => self.delete_whisper_model(model).is_ok(),
+                Source::WhisperGgml { model, .. } => self.delete_whisper_model(model).is_ok(),
                 Source::Hf { repo, .. } => {
                     if let Some((subdir, base, key)) = Self::flat_layout(entry) {
                         self.delete_flat_dir(subdir, &base, &key).is_ok()
@@ -1412,6 +1441,101 @@ fn remove_snapshot_file_and_blob(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Lowercase hex SHA-256 of a file, read in 1 MiB chunks.
+fn sha256_file(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = fs::File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf).context("Failed to read file for hashing")?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Download `url` to `dest` only if the content hashes to `sha256`.
+///
+/// The bytes land in `<dest>.unverified` first and are renamed to `dest` after
+/// the hash matches, so a file at `dest` has always been verified. On a
+/// mismatch the download is deleted and an error returned. Transient network
+/// failures are retried with backoff.
+async fn download_verified(
+    dir: &Path,
+    dest: &Path,
+    url: &str,
+    sha256: &str,
+    progress: Option<&LabeledProgressFn>,
+    is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    offset: f32,
+    scale: f32,
+) -> Result<()> {
+    const LABEL: &str = "progressSteps.prepare.asr";
+    let name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    fs::create_dir_all(dir).context("Failed to create model directory")?;
+    let unverified = dir.join(format!("{name}.unverified"));
+
+    if let Some(cb) = progress {
+        cb(offset as i32, ProgressType::Prepare, LABEL);
+    }
+    let mut attempt = 0;
+    loop {
+        if is_cancelled.is_some_and(|f| f()) {
+            bail!("Model download cancelled");
+        }
+        let mut last_pct = offset as i32;
+        let result = download_to_with(&unverified, url, is_cancelled, |done, size| {
+            let (Some(cb), Some(size)) = (progress, size.filter(|&s| s > 0)) else {
+                return;
+            };
+            let pct = (offset + scale * (done as f32 / size as f32).min(1.0)) as i32;
+            if pct != last_pct {
+                last_pct = pct;
+                cb(pct, ProgressType::Prepare, LABEL);
+            }
+        })
+        .await;
+        match result {
+            Ok(()) => break,
+            Err(e) if attempt < HUB_DOWNLOAD_MAX_RETRIES && !is_cancelled.is_some_and(|f| f()) => {
+                attempt += 1;
+                tracing::warn!("Download of {name} failed ({e:#}); retry {attempt}");
+                tokio::time::sleep(std::time::Duration::from_millis(500 * (1u64 << attempt))).await;
+            }
+            Err(e) => return Err(e).with_context(|| format!("Failed to download '{name}'")),
+        }
+    }
+
+    let path = unverified.clone();
+    let actual = tokio::task::spawn_blocking(move || sha256_file(&path))
+        .await
+        .map_err(|e| eyre!("Hashing task failed: {e}"))??;
+    if !actual.eq_ignore_ascii_case(sha256) {
+        let _ = fs::remove_file(&unverified);
+        bail!(
+            "Downloaded {name} failed its integrity check (SHA-256 {actual}, expected {sha256}). \
+             The file was deleted; try the download again."
+        );
+    }
+    if dest.exists() {
+        let _ = fs::remove_file(dest);
+    }
+    fs::rename(&unverified, dest).with_context(|| format!("Failed to finalize {}", dest.display()))?;
+    validate_model_file(dest)?;
+    tracing::info!("Verified {name} (SHA-256 {actual})");
+    if let Some(cb) = progress {
+        cb((offset + scale) as i32, ProgressType::Prepare, LABEL);
+    }
+    Ok(())
+}
+
 async fn download_to(dest_path: &Path, url: &str) -> Result<()> {
     download_to_with(dest_path, url, None, |_, _| {}).await
 }
@@ -1593,6 +1717,67 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         assert!(!dest.exists());
         assert!(!dest.with_file_name("model.onnx.part").exists());
+    }
+
+    /// Serve `body` once with a Content-Length, then close.
+    async fn serve_body(body: &'static [u8]) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await.unwrap();
+            let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            socket.write_all(header.as_bytes()).await.unwrap();
+            socket.write_all(body).await.unwrap();
+        });
+        format!("http://{addr}/model.json")
+    }
+
+    #[tokio::test]
+    async fn verified_download_keeps_matching_file() {
+        let dir = temp_dest("verified-ok").parent().unwrap().to_path_buf();
+        let dest = dir.join("model.json");
+        let url = serve_body(b"hello").await;
+        // sha256("hello")
+        let sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        download_verified(&dir, &dest, &url, sha, None, None, 0.0, 100.0).await.unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"hello");
+        assert!(!dir.join("model.json.unverified").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn verified_download_deletes_mismatching_file() {
+        let dir = temp_dest("verified-bad").parent().unwrap().to_path_buf();
+        let dest = dir.join("model.json");
+        let url = serve_body(b"tampered").await;
+        let sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        let err = download_verified(&dir, &dest, &url, sha, None, None, 0.0, 100.0)
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("integrity check"), "{err:#}");
+        assert!(!dest.exists());
+        assert!(!dir.join("model.json.unverified").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Downloads ggml-tiny.bin (75 MB) at the pinned revision and checks the
+    /// hash end to end. Ignored by default because it hits huggingface.co.
+    #[tokio::test]
+    #[ignore]
+    async fn pinned_tiny_whisper_downloads_and_verifies() {
+        let cache_dir = std::env::temp_dir().join("cc-pinned-whisper-test");
+        let manager = ModelManager::new(cache_dir.clone());
+        let path = manager.ensure_whisper_model("tiny", None, None).await.unwrap();
+        let pin = manifest::whisper_pin("tiny").unwrap();
+        assert!(path.ends_with(format!("whisper/tiny-{}/ggml-tiny.bin", pin.revision)));
+        assert_eq!(sha256_file(&path).unwrap(), pin.sha256);
+        assert!(manager.list_cached_models().unwrap().contains(&"tiny".to_string()));
+        assert!(manager.delete_cached_model("tiny"));
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(&cache_dir);
     }
 
     #[test]
