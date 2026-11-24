@@ -29,3 +29,6 @@ AutoSubs-App/package-lock.json
 node_modules/
 .codemaps/
 /AutoSubs-App/src-tauri/gen-resolve-linux/
+
+# Pinned third-party Windows binaries (tools/fetch-windows-deps.ps1)
+/vendor-cache/

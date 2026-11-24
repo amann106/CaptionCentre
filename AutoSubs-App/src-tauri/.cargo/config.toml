@@ -2,8 +2,30 @@
 # Ensure the linker targets macOS 13.3 or newer
 rustflags = ["-C", "link-arg=-mmacosx-version-min=13.3"]
 
+[build]
+# Short absolute target dir: the Vulkan shader generator's nested MSBuild
+# paths exceed Windows' 260-character limit under deeper target folders.
+target-dir = "C:/t"
+
 [env]
 # Propagate deployment target to build scripts and C/C++ compilers
 MACOSX_DEPLOYMENT_TARGET = "13.3"
 # Ensure CMake-based native builds (whisper-rs-sys/ggml) use the same target
 CMAKE_ARGS = "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3"
+
+# --- CaptionCentre Windows build settings ---------------------------------
+# The cmake crate replaces CMAKE_<LANG>_FLAGS_RELEASE for Visual Studio
+# generators and strips every /O flag, so whisper.cpp/ggml were compiled
+# without optimisation (CPU transcription ~5x slower). whisper-rs-sys forwards
+# CMAKE_* env vars as -D defines, which stops the crate overriding them.
+# -MD is needed because ggml's CMake policy level leaves the runtime in flags.
+CMAKE_C_FLAGS_RELEASE = "-MD -O2 -Ob2 -DNDEBUG"
+CMAKE_CXX_FLAGS_RELEASE = "-MD -O2 -Ob2 -DNDEBUG"
+# Portable CPU code: AVX2 baseline, not tuned to the build machine's CPU.
+GGML_NATIVE = "OFF"
+# Link Microsoft's official ONNX Runtime (DirectML build) dynamically instead
+# of downloading pyke's static build. tools/fetch-windows-deps.ps1 downloads
+# and verifies the pinned NuGet packages into vendor-cache/.
+ORT_LIB_LOCATION = { value = "../../vendor-cache/microsoft.ml.onnxruntime.directml.1.24.4/runtimes/win-x64/native", relative = true }
+ORT_PREFER_DYNAMIC_LINK = "1"
+ORT_SKIP_DOWNLOAD = "1"
