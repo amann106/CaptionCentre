@@ -41,9 +41,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": [
-      "resources/"
-    ],
+    "resources": {
+      "resources/": "resources/",
+      "../../LICENSE": "LICENSE.txt",
+      "../../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    },
+    "licenseFile": "../../LICENSE",
     "macOS": {
       "minimumSystemVersion": "13.3"
     },

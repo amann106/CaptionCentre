@@ -2,6 +2,15 @@
   "bundle": {
     "externalBin": [
       "binaries/ffmpeg"
-    ]
+    ],
+    "resources": {
+      "../../vendor-cache/microsoft.ml.onnxruntime.directml.1.24.4/runtimes/win-x64/native/onnxruntime.dll": "onnxruntime.dll",
+      "../../vendor-cache/microsoft.ml.onnxruntime.directml.1.24.4/runtimes/win-x64/native/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll",
+      "../../vendor-cache/microsoft.ai.directml.1.15.4/bin/x64-win/DirectML.dll": "DirectML.dll",
+      "../../vendor-cache/vc-runtime/msvcp140.dll": "msvcp140.dll",
+      "../../vendor-cache/vc-runtime/msvcp140_1.dll": "msvcp140_1.dll",
+      "../../vendor-cache/vc-runtime/vcruntime140.dll": "vcruntime140.dll",
+      "../../vendor-cache/vc-runtime/vcruntime140_1.dll": "vcruntime140_1.dll"
+    }
   }
 }

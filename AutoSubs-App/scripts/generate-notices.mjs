@@ -189,7 +189,29 @@ function nugetSections() {
       read(path.join(dml, "LICENSE-CODE.txt")),
       read(path.join(dml, "ThirdPartyNotices.txt")),
     ),
+    vcRuntimeSection(),
   ];
+}
+
+function vcRuntimeSection() {
+  const dll = path.join(vendor, "vc-runtime", "msvcp140.dll");
+  if (!fs.existsSync(dll)) fail("vendor-cache has no VC++ runtime; run tools\\fetch-windows-deps.ps1 first");
+  const version = run("powershell", [
+    "-NoProfile",
+    "-Command",
+    `(Get-Item -LiteralPath '${dll.replace(/'/g, "''")}').VersionInfo.FileVersion`,
+  ]).trim();
+  return entry(
+    "Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll)",
+    [
+      `Version: ${version}, from the Visual Studio redistributable folder.`,
+      "Copyright (c) Microsoft Corporation. Redistributed app-locally as",
+      "\"Distributable Code\" under the Microsoft Visual Studio license terms",
+      "(https://visualstudio.microsoft.com/license-terms/), which allow these files",
+      "to be shipped with an application. Use of them is subject to those terms;",
+      "they may not be modified, and Microsoft provides them without warranty.",
+    ],
+  );
 }
 
 function vendoredNativeSections() {

@@ -57,6 +57,31 @@ foreach ($rel in $shipped) {
     Write-Host "OK  signed by Microsoft: $rel"
 }
 
+# --- Visual C++ runtime (app-local) ------------------------------------------
+# onnxruntime.dll needs msvcp140, msvcp140_1, vcruntime140 and vcruntime140_1,
+# and CaptionCentre.exe needs msvcp140 (whisper.cpp is built with /MD). A clean
+# Windows install does not always have the VC++ 2015-2022 redistributable, so
+# the installer ships these Microsoft-signed files next to the exe (app-local
+# deployment, allowed for the Visual Studio "Redistributable Code"). They come
+# from the newest Visual Studio redist folder on the build machine.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (-not (Test-Path $vswhere)) { throw 'vswhere.exe not found: Visual Studio (C++ workload) is required' }
+$vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$crtDir = Get-ChildItem (Join-Path $vsPath 'VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT') -Directory |
+    Sort-Object { [version]($_.Parent.Parent.Name) } -Descending | Select-Object -First 1
+if (-not $crtDir) { throw "no VC++ redist folder under $vsPath\VC\Redist\MSVC" }
+$vcDest = Join-Path $root 'vc-runtime'
+New-Item -ItemType Directory -Force $vcDest | Out-Null
+foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+    $src = Join-Path $crtDir.FullName $dll
+    $sig = Get-AuthenticodeSignature $src
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+        throw "$src is not validly signed by Microsoft ($($sig.Status))"
+    }
+    Copy-Item $src (Join-Path $vcDest $dll) -Force
+}
+Write-Host "OK  VC++ runtime $($crtDir.Parent.Parent.Name) -> vendor-cache\vc-runtime"
+
 # --- ffmpeg (LGPL-2.1-or-later, static) --------------------------------------
 # A dated FFmpeg-Builds release of the 8.1 stable branch. Upstream prunes old
 # autobuild releases after a few weeks: once vendor-cache holds the verified

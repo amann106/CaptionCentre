@@ -7218,6 +7218,16 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
+Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll, vcruntime140_1.dll)
+
+Version: 14.50.35719.0, from the Visual Studio redistributable folder.
+Copyright (c) Microsoft Corporation. Redistributed app-locally as
+"Distributable Code" under the Microsoft Visual Studio license terms
+(https://visualstudio.microsoft.com/license-terms/), which allow these files
+to be shipped with an application. Use of them is subject to those terms;
+they may not be modified, and Microsoft provides them without warranty.
+
+--------------------------------------------------------------------------------
 whisper.cpp and ggml (compiled into CaptionCentre.exe via whisper-rs-sys 0.15.0)
 
 Licence: MIT.
