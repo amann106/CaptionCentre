@@ -42,7 +42,6 @@ export interface Word {
     line_number: number;
     probability?: number;
 }
-export type AdobeIntegration = 'premiere' | 'aftereffects';
 export interface Subtitle {
     id: number;
     start: number;
@@ -176,7 +175,7 @@ export interface Settings {
     customMaxWordsPerLine: number,
     customDensityUnit: "chars" | "words",
 
-    // Adobe integrations
+    // Track selection
     selectedInputTracksByApp: Record<Integration, string[]>;
     selectedOutputTrack: string;
 

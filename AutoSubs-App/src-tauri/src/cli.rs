@@ -63,7 +63,7 @@ const MODELS: &[&str] = &[
 /// True when the app was launched with CLI arguments, meaning "run headless,
 /// don't open a window". Checked against raw `argv` *before* the Tauri app is
 /// built so we can skip window creation and GUI-only plugins (single-instance,
-/// updater, Adobe bridge).
+/// window state).
 ///
 /// Any argument triggers headless mode; a lone macOS `-psn_…` argument (which
 /// Finder passes on some launches) is ignored so a normal GUI launch isn't

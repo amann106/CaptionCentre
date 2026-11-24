@@ -541,26 +541,6 @@
         "openResolve": "Abre Resolve y ejecuta Workspace → Scripts → AutoSubs."
       }
     },
-    "premiere": {
-      "productName": "Premiere Pro",
-      "description": "Integración de extensión de Adobe",
-      "tooltip": {
-        "connected": "Conectado",
-        "canGetAudio": "Puedes obtener el audio de la línea de tiempo y añadirle subtítulos.",
-        "disconnected": "Extensión desconectada",
-        "openPremiere": "Abre Premiere Pro para conectarte automáticamente."
-      }
-    },
-    "aftereffects": {
-      "productName": "After Effects",
-      "description": "Integración de extensión de Adobe",
-      "tooltip": {
-        "connected": "Conectado",
-        "canGetAudio": "Puedes obtener el audio de la composición y añadirle subtítulos.",
-        "disconnected": "Extensión desconectada",
-        "openAfterEffects": "Abre After Effects para conectarte automáticamente."
-      }
-    },
     "standalone": {
       "productName": "Independiente",
       "description": "Transcribe archivos sin editor",
@@ -617,7 +597,7 @@
     "chooseTrack": "Elige una pista de salida",
     "reviewAndSend": "Revisar y enviar",
     "errors": {
-      "notConnected": "Ningún editor conectado. Conecta DaVinci Resolve, Adobe Premiere Pro o After Effects para personalizar plantillas.",
+      "notConnected": "Ningún editor conectado. Conecta DaVinci Resolve para personalizar plantillas.",
       "timedOut": "Se agotó el tiempo de conexión. Asegúrate de que tu software de edición esté abierto e inténtalo de nuevo."
     },
     "sentAgain": "Enviado · Enviar de nuevo",

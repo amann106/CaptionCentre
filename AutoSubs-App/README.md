@@ -1,6 +1,6 @@
 # AutoSubs App
 
-A cross-platform desktop app for generating subtitles with speaker diarization, translation, DaVinci Resolve integration, and Adobe Premiere Pro / After Effects integration via the bundled CEP extension — powered by AI transcription models running locally on your machine.
+A cross-platform desktop app for generating subtitles with speaker diarization, translation, and DaVinci Resolve integration — powered by AI transcription models running locally on your machine.
 
 ## Documentation
 
@@ -8,7 +8,6 @@ A cross-platform desktop app for generating subtitles with speaker diarization, 
 - **[Contributing Guide](../CONTRIBUTING.md)** - Development setup and contribution workflow
 - **[AGENTS.md](../AGENTS.md)** - AI agent context with architecture gotchas and bridge details
 - **[Resolve Integration](../Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
-- **[Adobe Extension](../Adobe-Extension/README.md)** - Adobe Premiere Pro/After Effects integration details
 
 ## Tech Stack
 
@@ -60,21 +59,12 @@ graph TB
         LUA[AutoSubs.lua Script]
     end
 
-    subgraph Adobe ["Adobe Integration (Optional)"]
-        WS[Adobe Bridge + Extension<br><i>WebSocket :8185</i>]
-        PR[Premiere Pro]
-        AE[After Effects]
-        WS --> PR
-        WS --> AE
-    end
-
     Frontend <--> Tauri
     Tauri <--> Backend
     Backend --> Engine
     AP --> FF
     Engine --> HF
     LUA <-.-> Tauri
-    Backend <--> WS
 ```
 
 **How a transcription works end-to-end:**
@@ -97,7 +87,7 @@ graph TB
 | `src-tauri/src/` | Rust backend — Tauri commands, audio preprocessing, logging |
 | `src-tauri/crates/transcription-engine/` | Core engine — transcription, diarization, formatting, translation |
 | `src-tauri/crates/transcription-engine/src/engines/` | Model-specific implementations (Whisper, Parakeet, Moonshine) |
-| `src-tauri/resources/` | DaVinci Resolve Lua script, Adobe CEP extension resources, and subtitle templates |
+| `src-tauri/resources/` | DaVinci Resolve Lua script and subtitle templates |
 
 ## Model Cache Location
 

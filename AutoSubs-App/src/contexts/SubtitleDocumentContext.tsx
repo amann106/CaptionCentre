@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
 import { Subtitle, Speaker, Settings } from '@/types';
 import { useResolve } from '@/contexts/ResolveContext';
-import { useAdobe } from '@/contexts/AdobeContext';
 import { useIntegration, type Integration } from '@/contexts/IntegrationContext';
 import { getActiveCensorWords } from '@/censor/merge';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -41,10 +40,6 @@ function getTranscriptSourceType(
   if (integration === "standalone") return "standalone";
   if (audioInputMode === "file") return "standalone";
   switch (integration) {
-    case "premiere":
-      return "premiere";
-    case "aftereffects":
-      return "aftereffects";
     case "davinci":
       return "resolve";
     default:
@@ -103,11 +98,8 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
   const speakersRef = useRef(speakers);
   subtitlesRef.current = subtitles;
   speakersRef.current = speakers;
-  const { timelineInfo: resolveTimeline } = useResolve();
-  const { timelineInfo: adobeTimeline } = useAdobe();
+  const { timelineInfo } = useResolve();
   const { selectedIntegration } = useIntegration();
-  const isAdobeActive = selectedIntegration === "premiere" || selectedIntegration === "aftereffects";
-  const timelineInfo = isAdobeActive ? adobeTimeline : resolveTimeline;
 
   // Load subtitles when timelineId or fileInput changes
   const loadSubtitles = useCallback(async (audioInputMode: "file" | "timeline", fileInput: string | null, timelineId: string) => {

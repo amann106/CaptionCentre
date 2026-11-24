@@ -81,8 +81,7 @@ export function OutputPanel({
 
   // Caption styles are a Resolve feature. Gating on the chosen integration
   // rather than on a live connection means Resolve users keep the section when
-  // Resolve happens to be closed, and Adobe users never see a control they
-  // cannot use.
+  // Resolve happens to be closed.
   const isResolve = selectedIntegration === "davinci";
   const isStandalone = selectedIntegration === "standalone";
 
@@ -204,15 +203,10 @@ export function OutputPanel({
   const needsTrackChoice = !trackIsValid;
   const needsStyleChoice = isResolve && !styleIsAvailable;
 
-  const summaryParts: string[] = [];
-  if (!isResolve && !isStandalone) {
-    summaryParts.push(
-      selectedIntegration === "aftereffects" ? "After Effects" : "Premiere Pro",
-    );
-  } else {
-    summaryParts.push(trackLabel || t("captions.track.none"));
-    summaryParts.push(styleLabel);
-  }
+  const summaryParts: string[] = [
+    trackLabel || t("captions.track.none"),
+    styleLabel,
+  ];
   if (speakers.length > 1) {
     summaryParts.push(t("captions.speakerCount", { count: speakers.length }));
   }
@@ -338,7 +332,7 @@ export function OutputPanel({
             <OutputSheet
               closing={closing}
               isConnected={editorConnected}
-              showCaptionStyle={isResolve && !isStandalone}
+              showCaptionStyle={isResolve}
               focusSection={focusSection}
               onFocusHandled={clearFocusSection}
               onBack={handleToggle}

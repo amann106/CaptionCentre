@@ -9,8 +9,6 @@ import { ErrorDialogProvider } from './ErrorDialogContext';
 import { IntegrationProvider } from './IntegrationContext';
 import { AudioPreviewProvider } from './AudioPreviewContext';
 
-import { AdobeProvider } from './AdobeContext';
-
 interface GlobalProviderProps {
   children: React.ReactNode;
 }
@@ -50,17 +48,15 @@ export function GlobalProvider({ children }: GlobalProviderProps) {
 export function EditorWorkspaceProviders({ children }: EditorWorkspaceProvidersProps) {
   return (
     <ResolveProvider>
-      <AdobeProvider>
-        <AudioPreviewProvider>
-          <SubtitleDocumentProvider>
-            <ProgressProvider>
-              <PresetsProvider>
-                {children}
-              </PresetsProvider>
-            </ProgressProvider>
-          </SubtitleDocumentProvider>
-        </AudioPreviewProvider>
-      </AdobeProvider>
+      <AudioPreviewProvider>
+        <SubtitleDocumentProvider>
+          <ProgressProvider>
+            <PresetsProvider>
+              {children}
+            </PresetsProvider>
+          </ProgressProvider>
+        </SubtitleDocumentProvider>
+      </AudioPreviewProvider>
     </ResolveProvider>
   );
 }

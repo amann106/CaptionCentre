@@ -48,8 +48,6 @@ tauri-plugin-cli = "2"
 
 # Add tokio for asynchronous runtime
 tokio = { version = "1", features = ["full"] }
-tokio-tungstenite = "0.20"
-futures-util = "0.3"
 tauri-plugin-os = "2"
 
 # Transcription engine

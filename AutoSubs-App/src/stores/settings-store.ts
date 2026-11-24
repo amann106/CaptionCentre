@@ -69,8 +69,6 @@ export const DEFAULT_SETTINGS: Settings = {
   // Resolve settings
   selectedInputTracksByApp: {
     davinci: ["1"],
-    premiere: [],
-    aftereffects: [],
     standalone: [],
   },
   selectedOutputTrack: "1",
@@ -103,6 +101,22 @@ export function normalizePersistedSettings(persisted: unknown): Partial<Settings
   } = persisted as Record<string, unknown>;
 
   const next = rest as Partial<Settings>;
+
+  // Premiere Pro and After Effects support was removed; a settings file that
+  // still selects one of them falls back to DaVinci Resolve.
+  if (
+    next.preferredEditorIntegration !== "davinci" &&
+    next.preferredEditorIntegration !== "standalone"
+  ) {
+    delete next.preferredEditorIntegration;
+  }
+  if (next.selectedInputTracksByApp && typeof next.selectedInputTracksByApp === "object") {
+    const { davinci, standalone } = next.selectedInputTracksByApp;
+    next.selectedInputTracksByApp = {
+      davinci: Array.isArray(davinci) ? davinci : DEFAULT_SETTINGS.selectedInputTracksByApp.davinci,
+      standalone: Array.isArray(standalone) ? standalone : [],
+    };
+  }
 
   if (isCaptionStyle(captionStyle)) {
     next.captionStyle = captionStyle;

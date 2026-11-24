@@ -27,7 +27,6 @@ import { TranscriptStatusRow } from "@/components/subtitles/transcript-status-ro
 import { TranscriptHistoryPopover } from "@/components/subtitles/transcript-history-popover";
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
 import { useResolve } from "@/contexts/ResolveContext";
-import { useAdobe } from "@/contexts/AdobeContext";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useOutputPanelStore } from "@/stores/output-panel-store";
@@ -362,24 +361,9 @@ export function SubtitleViewerPanel({
     speakers,
   } = useSubtitleDocument();
 
-  const {
-    timelineInfo: resolveTimeline,
-    pushToTimeline: resolvePush,
-    jumpToTime: resolveJumpToTime,
-  } = useResolve();
-
-  const {
-    timelineInfo: adobeTimeline,
-    pushToTimeline: adobePush,
-    jumpToTime: adobeJumpToTime,
-  } = useAdobe();
+  const { timelineInfo, pushToTimeline, jumpToTime } = useResolve();
 
   const { selectedIntegration } = useIntegration();
-  const isAdobeActive =
-    selectedIntegration === "premiere" ||
-    selectedIntegration === "aftereffects";
-
-  const timelineInfo = isAdobeActive ? adobeTimeline : resolveTimeline;
 
   // The store keeps `expanded` true through the sheet's exit animation, but
   // the viewer's chrome — title, document actions, header rule — should revert
@@ -387,17 +371,6 @@ export function SubtitleViewerPanel({
   const outputActive = useOutputPanelStore((s) => s.expanded && !s.closing);
   const requestCloseOutputPanel = useOutputPanelStore((s) => s.requestClose);
   const resetOutputPanel = useOutputPanelStore((s) => s.reset);
-
-  const pushToTimeline = isAdobeActive
-    ? (
-        filename?: string,
-        _selectedTemplate?: string,
-        _selectedOutputTrack?: string,
-        _presetSettings?: Record<string, unknown>,
-      ) => adobePush(filename)
-    : resolvePush;
-
-  const jumpToTime = isAdobeActive ? adobeJumpToTime : resolveJumpToTime;
 
   const { seekToTime: seekAudioPreview } = useAudioPreview();
   const { showError } = useErrorDialog();
@@ -468,9 +441,7 @@ export function SubtitleViewerPanel({
   }, [searchCaseSensitive, searchQuery, searchWholeWord]);
 
   const canReplace = Boolean(searchQuery.trim());
-  const isIntegrationConnected = isAdobeActive
-    ? Boolean(adobeTimeline?.timelineId)
-    : Boolean(resolveTimeline?.timelineId);
+  const isIntegrationConnected = Boolean(timelineInfo?.timelineId);
   const shellClassName = "flex h-full min-h-0 flex-col overflow-hidden";
   const headerClassName = "shrink-0 p-3 pt-0 pb-1";
 

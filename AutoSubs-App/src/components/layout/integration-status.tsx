@@ -10,7 +10,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useResolve } from "@/contexts/ResolveContext";
-import { useAdobe } from "@/contexts/AdobeContext";
 import {
   useIntegration,
   type Integration,
@@ -20,13 +19,6 @@ export function IntegrationStatus() {
   const { t } = useTranslation();
   const { timelineInfo: resolveTimeline, refresh: refreshResolve } =
     useResolve();
-  const {
-    premiereTimeline,
-    afterEffectsTimeline,
-    isPremiereConnected,
-    isAfterEffectsConnected,
-    refresh: refreshAdobe,
-  } = useAdobe();
   const { selectedIntegration, setSelectedIntegration } = useIntegration();
 
   const isResolveConnected = Boolean(resolveTimeline?.timelineId);
@@ -44,34 +36,6 @@ export function IntegrationStatus() {
         ? t("titlebar.resolve.tooltip.canGetAudio")
         : t("titlebar.resolve.tooltip.openResolve"),
       refresh: refreshResolve,
-    },
-    premiere: {
-      productName: t("titlebar.premiere.productName"),
-      logo: "/premiere-logo.png",
-      connected: isPremiereConnected,
-      timelineName: premiereTimeline?.name,
-      projectName: premiereTimeline?.projectName,
-      description: t("titlebar.premiere.description"),
-      connectedText: t("titlebar.premiere.tooltip.connected"),
-      disconnectedText: t("titlebar.premiere.tooltip.disconnected"),
-      helperText: isPremiereConnected
-        ? t("titlebar.premiere.tooltip.canGetAudio")
-        : t("titlebar.premiere.tooltip.openPremiere"),
-      refresh: refreshAdobe,
-    },
-    aftereffects: {
-      productName: t("titlebar.aftereffects.productName"),
-      logo: "/aftereffects-logo.png",
-      connected: isAfterEffectsConnected,
-      timelineName: afterEffectsTimeline?.name,
-      projectName: afterEffectsTimeline?.projectName,
-      description: t("titlebar.aftereffects.description"),
-      connectedText: t("titlebar.aftereffects.tooltip.connected"),
-      disconnectedText: t("titlebar.aftereffects.tooltip.disconnected"),
-      helperText: isAfterEffectsConnected
-        ? t("titlebar.aftereffects.tooltip.canGetAudio")
-        : t("titlebar.aftereffects.tooltip.openAfterEffects"),
-      refresh: refreshAdobe,
     },
     standalone: {
       productName: t("titlebar.standalone.productName"),

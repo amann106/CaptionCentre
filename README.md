@@ -2,7 +2,7 @@
 
 Local-first AI subtitles. No cloud, no subscription, no data leaving your machine.
 
-Use it as a standalone app, or connect to **DaVinci Resolve**, **Adobe Premiere Pro**, and **After Effects**.
+Use it as a standalone app, or connect to **DaVinci Resolve**.
 
 - 🎙️ **Speech to Subtitles:** Turns audio or video into accurate, timestamped subtitles. Pick from several AI models, from fast and lightweight to maximum accuracy.
 - 👥 **Speaker Labels:** Automatically detects who is speaking and labels each speaker, so you can give each person their own style.
@@ -67,11 +67,6 @@ Download [AutoSubs-linux-x86_64.rpm](https://github.com/tmoroney/auto-subs/relea
 > [!WARNING]
 > Mac App Store version not supported - download DaVinci Resolve from [blackmagicdesign.com](https://www.blackmagicdesign.com/products/davinciresolve/) instead.
 
-### Adobe Premiere Pro / After Effects Mode
-1. Launch AutoSubs and open Premiere Pro or After Effects (the CEP extension loads automatically).
-2. Select the Adobe integration from AutoSubs to export timeline audio for transcription, or import generated subtitles into your project.
-3. In Premiere Pro, subtitles are imported as caption tracks; in After Effects, SRT entries are created as text layers.
-
 ### Command Line Interface
 
 For command-line usage, see the **[CLI Guide](CLI.md)** with complete reference, examples, and troubleshooting.
@@ -84,7 +79,6 @@ For command-line usage, see the **[CLI Guide](CLI.md)** with complete reference,
 - **[Contributing Guide](CONTRIBUTING.md)** - Development setup and contribution workflow
 - **[AutoSubs-App README](AutoSubs-App/README.md)** - Technical architecture and code organization
 - **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
-- **[Adobe Extension](Adobe-Extension/README.md)** - Adobe Premiere Pro/After Effects integration details
 - **[Arch Linux](docs/arch-linux.md)** - Dependencies, Wayland compositing, and Resolve paths on Arch
 
 > [!TIP]
@@ -191,7 +185,7 @@ In addition to transcription models, AutoSubs downloads a speaker diarization mo
 
 ## Integrations
 
-AutoSubs can run as a standalone subtitle generator, connect directly to DaVinci Resolve, or communicate with Adobe Premiere Pro and After Effects through the bundled CEP extension.
+AutoSubs can run as a standalone subtitle generator or connect directly to DaVinci Resolve.
 
 Select a Preset Style |  Or create your own
 :-------------------------:|:-------------------------:

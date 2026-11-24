@@ -541,26 +541,6 @@
         "openResolve": "Resolve で Workspace → Scripts → AutoSubs を実行してください。"
       }
     },
-    "premiere": {
-      "productName": "Premiere Pro",
-      "description": "Adobe拡張機能連携",
-      "tooltip": {
-        "connected": "接続済み",
-        "canGetAudio": "タイムラインから音声を取得し、字幕を送信できます。",
-        "disconnected": "拡張機能が切断されました",
-        "openPremiere": "Premiere Proを開くと自動的に接続されます。"
-      }
-    },
-    "aftereffects": {
-      "productName": "After Effects",
-      "description": "Adobe拡張機能統合",
-      "tooltip": {
-        "connected": "接続済み",
-        "canGetAudio": "コンポジションから音声を取得し、字幕を追加できます。",
-        "disconnected": "拡張機能が切断されました",
-        "openAfterEffects": "After Effectsを開いて自動的に接続します。"
-      }
-    },
     "status": {
       "disconnected": "未接続"
     },
@@ -617,7 +597,7 @@
     "chooseTrack": "出力トラックを選択",
     "reviewAndSend": "確認して送信",
     "errors": {
-      "notConnected": "エディターが接続されていません。テンプレートをカスタマイズするには DaVinci Resolve、Adobe Premiere Pro、または After Effects に接続してください。",
+      "notConnected": "エディターが接続されていません。テンプレートをカスタマイズするには DaVinci Resolve に接続してください。",
       "timedOut": "接続がタイムアウトしました。編集ソフトが起動しているか確認して、もう一度お試しください。"
     },
     "sentAgain": "送信済み · もう一度送信",

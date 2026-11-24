@@ -2,20 +2,19 @@
 
 > **Note:** This document is primarily intended for AI agents working on the AutoSubs codebase. For general documentation, see the [main README](README.md), [Contributing Guide](CONTRIBUTING.md), or [AutoSubs-App README](AutoSubs-App/README.md).
 
-AutoSubs is a local-first desktop application that generates accurate, timestamped, and speaker-labeled subtitles from audio or video files. It runs standalone or integrates directly with video editors (DaVinci Resolve and Adobe Premiere Pro/After Effects) using local network bridges.
+AutoSubs is a local-first desktop application that generates accurate, timestamped, and speaker-labeled subtitles from audio or video files. It runs standalone or integrates directly with DaVinci Resolve through a local file-mailbox bridge.
 
 ---
 
 ## 🧭 System Topology & Bridge Ports
 
-AutoSubs uses a local-first **Tauri v2 (Rust + React)** app communicating with host editors via dedicated loopback bridges:
+AutoSubs uses a local-first **Tauri v2 (Rust + React)** app communicating with DaVinci Resolve via a local bridge:
 
 ```mermaid
 flowchart TD
     ReactFE[React Frontend] <-->|Tauri IPC| RustBE[Rust Backend Core]
     RustBE <-->|Local Crate Calls| AICrates[transcription-engine & diarize]
     RustBE <-->|File Mailbox| Resolve[DaVinci Resolve Lua Server]
-    RustBE <-->|WebSocket :8185| Adobe[Adobe CEP Extension]
 ```
 
 ---
@@ -67,11 +66,6 @@ Two rules worth knowing before changing anything here:
 
 See [Resolve-Integration/docs/caption-styles.md](Resolve-Integration/docs/caption-styles.md) for the full picture.
 
-### 4. Adobe CEP WebSocket Bridge (Port `8185`)
-* Communicates with Adobe Premiere Pro and After Effects through the bundled CEP extension ([Adobe-Extension](Adobe-Extension)).
-* **Tricky Detail**: The extension launches a WebSocket client connecting to the Tauri app's built-in server ([adobe_bridge.rs](AutoSubs-App/src-tauri/src/adobe_bridge.rs)) to coordinate timeline audio exports and subtitle imports.
-* **Documentation**: The Adobe extension has excellent documentation at [Adobe-Extension/README.md](Adobe-Extension/README.md).
-
 ### 5. Error Propagation Across the Boundary
 * **The Gotcha**: Because transcription and diarization run fully locally across multiple sub-crates, native C/C++ exceptions and ONNX load errors can easily crash the backend.
 * **The Rule**: All internal crate errors must bubble up explicitly as standard Rust `Result<T, String>` or `eyre::Result` types, which Tauri command handlers serialize into rejected JS promises so the React UI can gracefully display error dialogs.
@@ -121,7 +115,6 @@ Always install dependencies inside `AutoSubs-App/` and compile using these targe
 | **Run Dev Mode (Auto)** | `AutoSubs-App/` | `npm run dev` |
 | **Run Dev (Linux/Win)** | `AutoSubs-App/` | `npm run dev:linux` / `npm run dev:win` |
 | **Build Web Assets** | `AutoSubs-App/` | `npm run build:web` |
-| **Build Adobe CEP** | `Adobe-Extension/` | `npm run build` |
 | **Syntax-check Lua** | repo root | `luajit -bl AutoSubs-App/src-tauri/resources/modules/autosubs_core.lua /dev/null` |
 
 `luac` is not installed on macOS — use `luajit -bl <file> /dev/null` to parse without executing (the files reference Resolve's globals at load time, so they cannot simply be run). `luajit` also matches Resolve's embedded LuaJIT runtime, unlike stock `lua`.
@@ -136,4 +129,3 @@ Always install dependencies inside `AutoSubs-App/` and compile using these targe
 - **[CLI Guide](CLI.md)** - Command-line interface reference
 - **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
 - **[Caption Styles](Resolve-Integration/docs/caption-styles.md)** - the two caption kinds, presets, and the Fusion editing round trip
-- **[Adobe Extension](Adobe-Extension/README.md)** - Adobe Premiere Pro/After Effects integration details

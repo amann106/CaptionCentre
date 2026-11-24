@@ -541,26 +541,6 @@
         "openResolve": "在 Resolve 中运行 Workspace → Scripts → AutoSubs。"
       }
     },
-    "premiere": {
-      "productName": "Premiere Pro",
-      "description": "Adobe 扩展集成",
-      "tooltip": {
-        "connected": "已连接",
-        "canGetAudio": "你可以从时间线获取音频并发送字幕。",
-        "disconnected": "扩展已断开",
-        "openPremiere": "打开 Premiere Pro 即可自动连接。"
-      }
-    },
-    "aftereffects": {
-      "productName": "After Effects",
-      "description": "Adobe 扩展集成",
-      "tooltip": {
-        "connected": "已连接",
-        "canGetAudio": "您可以从合成中获取音频并将字幕添加回去。",
-        "disconnected": "扩展已断开",
-        "openAfterEffects": "打开 After Effects 以自动连接。"
-      }
-    },
     "standalone": {
       "productName": "独立模式",
       "description": "无需编辑器即可转录文件",
@@ -617,7 +597,7 @@
     "chooseTrack": "选择输出轨道",
     "reviewAndSend": "检查并发送",
     "errors": {
-      "notConnected": "未连接编辑软件。请连接 DaVinci Resolve、Adobe Premiere Pro 或 After Effects 以自定义模板。",
+      "notConnected": "未连接编辑软件。请连接 DaVinci Resolve 以自定义模板。",
       "timedOut": "连接超时。请确认剪辑软件正在运行，然后重试。"
     },
     "sentAgain": "已发送 · 再次发送",

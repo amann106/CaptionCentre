@@ -9,7 +9,6 @@ I welcome contributions from everyone. I will try to review any pull requests as
 - **[CLI Guide](CLI.md)** - Command-line interface reference
 - **[AutoSubs-App README](AutoSubs-App/README.md)** - Technical architecture and code organization
 - **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
-- **[Adobe Extension](Adobe-Extension/README.md)** - Adobe Premiere Pro/After Effects integration details
 - **[AGENTS.md](AGENTS.md)** - AI agent context with architecture gotchas and bridge details
 - **[Arch Linux](docs/arch-linux.md)** - Dependency mapping, Wayland compositing, and Resolve paths on Arch
 
@@ -34,18 +33,8 @@ I welcome contributions from everyone. I will try to review any pull requests as
 
    Edits to the Lua under `src-tauri/resources/` (e.g. `modules/autosubs_core.lua`, the Resolve integration) take effect the next time you run the "AutoSubs (Dev)" script in Resolve — no rebuild or restart needed. Re-run `npm run setup-resolve` only if you move the repository.
 
-4. (Optional) For **Premiere Pro / After Effects** integration during development, build the CEP extension and symlink it into Adobe's extensions folder:
+4. Start the app in dev mode:
    ```bash
-   cd ../Adobe-Extension
-   npm install
-   npm run symlink   # links the extension into the Adobe CEP extensions folder
-   npm run dev       # live-reload dev server for the panel
-   ```
-   The Bolt-CEP tooling also enables `PlayerDebugMode` so the unsigned dev extension loads. Run `npm run delsymlink` to remove it.
-
-5. Start the app in dev mode:
-   ```bash
-   cd ../AutoSubs-App
    npm run dev
    ```
    This automatically detects your platform and architecture (macOS ARM/Intel, Windows, Linux) and passes the correct Cargo feature flags to Tauri.

@@ -8,7 +8,6 @@ import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
 import { useShallow } from "zustand/react/shallow";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useResolve } from "@/contexts/ResolveContext";
-import { useAdobe } from "@/contexts/AdobeContext";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useErrorDialog } from "@/contexts/ErrorDialogContext";
 import { ResolveApiError } from "@/api/resolve-api";
@@ -94,24 +93,16 @@ export function TranscriptionPanel({
   const updateSetting = useSettingsStore((s) => s.updateSetting);
   const { modelsState, checkDownloadedModels } = useModels();
   const {
-    timelineInfo: resolveTimeline,
-    refresh: refreshResolve,
-    cancelExport: resolveCancelExport,
-    isExporting: resolveIsExporting,
-    exportProgress: resolveExportProgress,
-    setIsExporting: resolveSetIsExporting,
-    setExportProgress: resolveSetExportProgress,
-    cancelRequestedRef: resolveCancelRequestedRef,
-    getSourceAudio: resolveGetSourceAudio,
+    timelineInfo,
+    refresh: refreshAudioTracks,
+    cancelExport,
+    isExporting,
+    exportProgress,
+    setIsExporting,
+    setExportProgress,
+    cancelRequestedRef,
+    getSourceAudio,
   } = useResolve();
-
-  const {
-    timelineInfo: premiereTimeline,
-    refresh: refreshPremiere,
-    isExporting: premiereIsExporting,
-    exportProgress: premiereExportProgress,
-    getSourceAudio: premiereGetSourceAudio,
-  } = useAdobe();
 
   const { selectedIntegration } = useIntegration();
 
@@ -120,27 +111,9 @@ export function TranscriptionPanel({
   const isStandalone = selectedIntegration === "standalone";
   const effectiveMode: "file" | "timeline" = isStandalone ? "file" : audioInputMode;
 
-  const isPremiereActive =
-    selectedIntegration === "premiere" || selectedIntegration === "aftereffects";
-  const timelineInfo = isPremiereActive ? premiereTimeline : resolveTimeline;
-  const refreshAudioTracks = isPremiereActive ? refreshPremiere : refreshResolve;
-  const getSourceAudio = isPremiereActive
-    ? premiereGetSourceAudio
-    : resolveGetSourceAudio;
-  const cancelRequestedRef = resolveCancelRequestedRef;
-  const isExporting = isPremiereActive
-    ? premiereIsExporting
-    : resolveIsExporting;
-  const exportProgress = isPremiereActive
-    ? premiereExportProgress
-    : resolveExportProgress;
-
   // Senior Pattern: derive active tracks from the app-aware map instead of a global list
   const activeSelectedTracks =
     selectedInputTracksByApp[selectedIntegration] || [];
-  const cancelExport = resolveCancelExport; // Fallback for cancel
-  const setIsExporting = resolveSetIsExporting; // Fallback
-  const setExportProgress = resolveSetExportProgress; // Fallback
   const {
     processingSteps,
     clearProgressSteps,

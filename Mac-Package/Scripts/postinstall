@@ -17,12 +17,12 @@ rm -f "$OLD_UTILITY_PATH/AutoSubs.lua"
 # on first launch.
 CONSOLE_USER="$(stat -f %Su /dev/console)"
 if [ -z "$CONSOLE_USER" ] || [ "$CONSOLE_USER" = "root" ]; then
-    echo "AutoSubs: no console user; skipping per-user Resolve and Adobe setup"
+    echo "AutoSubs: no console user; skipping per-user Resolve setup"
     exit 0
 fi
 USER_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory | awk '{print $2}')"
 if [ ! -d "$USER_HOME" ]; then
-    echo "AutoSubs: could not resolve home for $CONSOLE_USER; skipping per-user Resolve and Adobe setup"
+    echo "AutoSubs: could not resolve home for $CONSOLE_USER; skipping per-user Resolve setup"
     exit 0
 fi
 AS_USER=(sudo -u "$CONSOLE_USER")
@@ -82,22 +82,5 @@ PLIST
     launchctl bootout "gui/$CONSOLE_UID/$AGENT_LABEL" 2>/dev/null || true
     launchctl bootstrap "gui/$CONSOLE_UID" "$AGENT_PATH" 2>/dev/null || true
 fi
-
-# Adobe Extension Installation
-PREMIERE_PATH="$USER_HOME/Library/Application Support/Adobe/CEP/extensions"
-"${AS_USER[@]}" mkdir -p "$PREMIERE_PATH"
-"${AS_USER[@]}" cp -r "$RESOURCES_PATH/com.autosubs.adobe" "$PREMIERE_PATH"
-
-# Enable PlayerDebugMode for Adobe CEP extensions (CSXS 6-14)
-# CSXS.13/14 are required for Premiere Pro 2026 (v26); older keys cover legacy versions.
-"${AS_USER[@]}" defaults write com.adobe.CSXS.6 PlayerDebugMode 1
-"${AS_USER[@]}" defaults write com.adobe.CSXS.7 PlayerDebugMode 1
-"${AS_USER[@]}" defaults write com.adobe.CSXS.8 PlayerDebugMode 1
-"${AS_USER[@]}" defaults write com.adobe.CSXS.9 PlayerDebugMode 1
-"${AS_USER[@]}" defaults write com.adobe.CSXS.10 PlayerDebugMode 1
-"${AS_USER[@]}" defaults write com.adobe.CSXS.11 PlayerDebugMode 1
-"${AS_USER[@]}" defaults write com.adobe.CSXS.12 PlayerDebugMode 1
-"${AS_USER[@]}" defaults write com.adobe.CSXS.13 PlayerDebugMode 1
-"${AS_USER[@]}" defaults write com.adobe.CSXS.14 PlayerDebugMode 1
 
 exit 0

@@ -27,7 +27,6 @@ mod logging;
 mod resolve_bridge;
 mod resolve_scripts;
 mod resolve_launcher;
-mod adobe_bridge;
 mod cli;
 #[cfg(target_os = "macos")]
 
@@ -124,7 +123,7 @@ fn setup_proxy_env() {
     }
 
     // Build NO_PROXY from the WinINet ProxyOverride list so that local
-    // connections (Adobe bridge on 127.0.0.1:8185, etc.) are never
+    // connections (127.0.0.1, localhost, etc.) are never
     // routed through the proxy. Always include loopback addresses even if
     // ProxyOverride is absent; WinINet's "<local>" sentinel is replaced
     // with the canonical addresses that ureq/reqwest understand.
@@ -452,8 +451,6 @@ fn main() {
             // for why it isn't declared in tauri.conf.json).
             create_main_window(app.handle())?;
 
-            crate::adobe_bridge::init_adobe_server(app.handle().clone());
-
             // Set window title to "AutoSubs" on Windows and Linux for taskbar display
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             {
@@ -575,7 +572,6 @@ fn main() {
             logging::open_log_dir,
             resolve_bridge::resolve_bridge,
             ensure_caption_preview_dir,
-            adobe_bridge::send_to_adobe,
             audio_preprocess::extract_audio_peaks,
             cli::cli_command_status,
             cli::install_cli_command,

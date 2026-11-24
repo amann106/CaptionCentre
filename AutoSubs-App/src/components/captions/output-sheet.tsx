@@ -25,7 +25,7 @@ import type { CaptionPreset, CaptionStyle, Speaker, TimelineInfo } from "@/types
 interface OutputSheetProps {
   closing: boolean;
   isConnected: boolean;
-  /** Caption styles are a DaVinci Resolve feature; Adobe hosts get tracks only. */
+  /** Caption styles are a DaVinci Resolve feature; standalone mode has none. */
   showCaptionStyle: boolean;
   focusSection: OutputSection | null;
   onFocusHandled: () => void;

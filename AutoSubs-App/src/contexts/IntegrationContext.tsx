@@ -1,7 +1,7 @@
 import React, { createContext, useContext } from 'react';
 import { useSettingsStore } from '@/stores/settings-store';
 
-export type Integration = "davinci" | "premiere" | "aftereffects" | "standalone";
+export type Integration = "davinci" | "standalone";
 
 interface IntegrationContextType {
   selectedIntegration: Integration;
