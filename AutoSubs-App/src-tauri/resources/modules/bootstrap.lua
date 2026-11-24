@@ -81,10 +81,9 @@ local function new_io(fu)
                 if line == nil then
                     break
                 end
-                -- Strip a CR left by CRLF endings so callers see bare lines.
-                if line:sub(-1) == "\r" then
-                    line = line:sub(1, -2)
-                end
+                -- Strip any line ending ReadLine leaves (LF, CR or CRLF) so
+                -- callers see bare lines. No message line ends in CR or LF.
+                line = line:gsub("[\r\n]+$", "")
                 lines[#lines + 1] = line
             end
         end)
