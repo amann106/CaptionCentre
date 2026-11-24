@@ -195,11 +195,6 @@
     height: 20px !important;
 }
 
-/* Heart Burst Animation */
-.group:hover .heart-anim {
-    animation: burst 1s ease-out forwards;
-}
-
 @keyframes subtitle-sidebar-in {
     from {
         opacity: 0;
@@ -357,16 +352,3 @@ body.app-panel-resizing * {
     }
 }
 
-
-@keyframes burst {
-    0% {
-        transform: translate(-50%, -50%) scale(0.5);
-        opacity: 0.8;
-    }
-
-    100% {
-        transform: translate(var(--tx), var(--ty)) scale(var(--s))
-            rotate(var(--r));
-        opacity: 0;
-    }
-}

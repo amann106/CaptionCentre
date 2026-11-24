@@ -29,14 +29,6 @@ export const DEFAULT_SETTINGS: Settings = {
   showEnglishOnlyModels: false,
   subtitlePanelWidth: 340,
 
-  // Survey notification settings
-  timesDismissedSurvey: 0,
-  lastSurveyDate: new Date().toISOString(),
-
-  // Milestone tracking
-  transcriptionsCompleted: 0,
-  subSlateMilestoneShown: false,
-
   // Processing settings
   model: 0,
   language: "auto",
@@ -199,16 +191,11 @@ export const useSettingsStore = create<SettingsStore>()(
         }),
 
       resetSettings: () =>
-        set((state) => ({
+        set({
           ...DEFAULT_SETTINGS,
           uiLanguage: getPreferredUiLanguage(),
           onboardingCompleted: true,
-          // Preserve milestone tracking and usage data
-          transcriptionsCompleted: state.transcriptionsCompleted,
-          subSlateMilestoneShown: state.subSlateMilestoneShown,
-          timesDismissedSurvey: state.timesDismissedSurvey,
-          lastSurveyDate: state.lastSurveyDate,
-        })),
+        }),
 
       setHydrated: () => set({ isHydrated: true }),
     }),

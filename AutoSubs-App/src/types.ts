@@ -138,14 +138,6 @@ export interface Settings {
     showEnglishOnlyModels: boolean;
     subtitlePanelWidth: number;
 
-    // Survey notification settings
-    timesDismissedSurvey: number;
-    lastSurveyDate: string;
-
-    // Milestone tracking
-    transcriptionsCompleted: number;
-    subSlateMilestoneShown: boolean;
-
     // Processing settings
     model: number; // index of model in models array
     language: string,

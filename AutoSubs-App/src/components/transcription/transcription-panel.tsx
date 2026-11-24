@@ -11,7 +11,6 @@ import { useResolve } from "@/contexts/ResolveContext";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useErrorDialog } from "@/contexts/ErrorDialogContext";
 import { ResolveApiError } from "@/api/resolve-api";
-import SubSlateCard from "@/components/ui/SubSlateCard";
 import type { TranscriptionOptions, EnsureModelsRequest, EnsureModelsResponse } from "@/types";
 import { getActiveCensorWords } from "@/censor/merge";
 import { TranscriptionPanelView } from "./transcription-panel-view";
@@ -59,8 +58,6 @@ export function TranscriptionPanel({
     enableCensor,
     censorStyle,
     customPrompt,
-    transcriptionsCompleted,
-    subSlateMilestoneShown,
   } = useSettingsStore(
     useShallow((s) => ({
       selectedInputTracksByApp: s.selectedInputTracksByApp,
@@ -86,8 +83,6 @@ export function TranscriptionPanel({
       enableCensor: s.enableCensor,
       censorStyle: s.censorStyle,
       customPrompt: s.customPrompt,
-      transcriptionsCompleted: s.transcriptionsCompleted,
-      subSlateMilestoneShown: s.subSlateMilestoneShown,
     })),
   );
   const updateSetting = useSettingsStore((s) => s.updateSetting);
@@ -135,7 +130,6 @@ export function TranscriptionPanel({
   const [fileInput, setFileInput] = React.useState<string | null>(null);
   const [fileInputSelectionId, setFileInputSelectionId] = React.useState(0);
   const [openModelSelector, setOpenModelSelector] = React.useState(false);
-  const [showSubSlate, setShowSubSlate] = React.useState(false);
   const isSmallScreen = useMediaQuery("(max-width: 640px)");
   const progressContainerRef = React.useRef<HTMLDivElement>(null);
   const lastSubtitleLoadKeyRef = React.useRef<string | null>(null);
@@ -360,12 +354,6 @@ export function TranscriptionPanel({
       );
       await onTranscriptCreated?.();
       onViewSubtitles?.();
-
-      const nextCount = (transcriptionsCompleted ?? 0) + 1;
-      updateSetting("transcriptionsCompleted", nextCount);
-      if (nextCount >= 10 && !subSlateMilestoneShown) {
-        setShowSubSlate(true);
-      }
     } catch (error) {
       console.error("Transcription failed:", error);
 
@@ -475,15 +463,6 @@ export function TranscriptionPanel({
           />
         </div>
       </div>
-
-      <SubSlateCard
-        open={showSubSlate}
-        onClose={() => {
-          setShowSubSlate(false);
-          updateSetting("subSlateMilestoneShown", true);
-        }}
-        milestone="10 transcriptions complete"
-      />
     </>
   );
 }
