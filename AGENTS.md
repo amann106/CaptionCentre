@@ -1,14 +1,14 @@
 # 🤖 Agent's Lay of the Land (AGENTS.md)
 
-> **Note:** This document is primarily intended for AI agents working on the AutoSubs codebase. For general documentation, see the [main README](README.md), [Contributing Guide](CONTRIBUTING.md), or [AutoSubs-App README](AutoSubs-App/README.md).
+> **Note:** This document is primarily intended for AI agents working on the CaptionCentre codebase. For general documentation, see the [main README](README.md), [Contributing Guide](CONTRIBUTING.md), or [App README](AutoSubs-App/README.md).
 
-AutoSubs is a local-first desktop application that generates accurate, timestamped, and speaker-labeled subtitles from audio or video files. It runs standalone or integrates directly with DaVinci Resolve through a local file-mailbox bridge.
+CaptionCentre (a Windows-only fork of [AutoSubs](https://github.com/tmoroney/auto-subs), MIT; the `AutoSubs-App/` folder keeps its upstream name) is a local-first desktop application that generates accurate, timestamped, and speaker-labeled subtitles from audio or video files. It runs standalone or integrates directly with DaVinci Resolve through a local file-mailbox bridge.
 
 ---
 
 ## 🧭 System Topology & Bridge Ports
 
-AutoSubs uses a local-first **Tauri v2 (Rust + React)** app communicating with DaVinci Resolve via a local bridge:
+CaptionCentre uses a local-first **Tauri v2 (Rust + React)** app communicating with DaVinci Resolve via a local bridge:
 
 ```mermaid
 flowchart TD
@@ -52,7 +52,7 @@ flowchart TD
 
 ### 3b. Caption styles: two kinds, two owners
 
-AutoSubs sends captions either as its own bundled Fusion macro (animated, word by word, styled by a preset the app stores) or as any Text+ / Fusion title already in the user's media pool (styled in Resolve). Nearly every caption bug comes from code that handles one and forgets the other.
+CaptionCentre sends captions either as its own bundled Fusion macro (animated, word by word, styled by a preset the app stores) or as any Text+ / Fusion title already in the user's media pool (styled in Resolve). Nearly every caption bug comes from code that handles one and forgets the other.
 
 Two files own that difference, and new code belongs in them rather than beside them:
 
@@ -125,7 +125,7 @@ Always install dependencies inside `AutoSubs-App/` and compile using these targe
 
 - **[Main README](README.md)** - Installation and general usage
 - **[Contributing Guide](CONTRIBUTING.md)** - Development setup and contribution workflow
-- **[AutoSubs-App README](AutoSubs-App/README.md)** - Technical architecture and code organization
+- **[App README](AutoSubs-App/README.md)** - Technical architecture and code organization
 - **[CLI Guide](CLI.md)** - Command-line interface reference
 - **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
 - **[Caption Styles](Resolve-Integration/docs/caption-styles.md)** - the two caption kinds, presets, and the Fusion editing round trip

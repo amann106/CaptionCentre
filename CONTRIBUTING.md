@@ -1,13 +1,13 @@
 
-# Contributing to auto-subs
+# Contributing to CaptionCentre
 
-Thank you for considering contributing to AutoSubs! <br>
+Thank you for considering contributing to CaptionCentre! <br>
 I welcome contributions from everyone. I will try to review any pull requests as soon possible 😊
 
 ## Documentation
 
 - **[CLI Guide](CLI.md)** - Command-line interface reference
-- **[AutoSubs-App README](AutoSubs-App/README.md)** - Technical architecture and code organization
+- **[App README](AutoSubs-App/README.md)** - Technical architecture and code organization
 - **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
 - **[AGENTS.md](AGENTS.md)** - AI agent context with architecture gotchas and bridge details
 - **[Arch Linux](docs/arch-linux.md)** - Dependency mapping, Wayland compositing, and Resolve paths on Arch
@@ -85,7 +85,7 @@ In addition to the standard Tauri prerequisites, Windows builds require:
    ```
    Open a new terminal after running this for it to take effect.
 
-Backend code lives under `AutoSubs-App/src-tauri/`. For a full breakdown of the codebase before diving in, see the **[AutoSubs DeepWiki](https://deepwiki.com/tmoroney/auto-subs)**.
+Backend code lives under `AutoSubs-App/src-tauri/` (the folder keeps its upstream name). CaptionCentre is based on [AutoSubs](https://github.com/tmoroney/auto-subs); for a breakdown of the shared codebase, see the **[AutoSubs DeepWiki](https://deepwiki.com/tmoroney/auto-subs)**.
 
 For detailed information about the DaVinci Resolve integration (architecture, Lua server, Fusion macro system, and development workflow), see [Resolve-Integration/README.md](Resolve-Integration/README.md).
 
@@ -98,11 +98,11 @@ For detailed information about the DaVinci Resolve integration (architecture, Lu
 1. Fork the repository by clicking the "Fork" button at the top right of the repository page.
 2. Clone your forked repository to your local machine:
    ```sh
-   git clone https://github.com/YOUR-USERNAME/auto-subs.git
+   git clone https://github.com/YOUR-USERNAME/CaptionCentre.git
    ```
 3. Navigate to the cloned directory:
    ```sh
-   cd auto-subs
+   cd CaptionCentre
    ```
 
 ### Create a Branch
@@ -153,4 +153,4 @@ If you need any help, feel free to open an issue on GitHub and I will try to get
 
 ---
 
-Thank you for your contributions and for helping improve AutoSubs!
+Thank you for your contributions and for helping improve CaptionCentre!
