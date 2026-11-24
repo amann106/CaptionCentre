@@ -31,7 +31,7 @@ type Phase = "opening" | "editing" | "saving";
  * Editing wrapper around Fusion.
  *
  * The caption's look is edited in Resolve, where the macro's own inspector
- * lives and where the animation actually plays. AutoSubs holds the clip open
+ * lives and where the animation actually plays. CaptionCentre holds the clip open
  * for the whole session and keeps just the library concerns: what this style
  * is called, and whether to keep it.
  *

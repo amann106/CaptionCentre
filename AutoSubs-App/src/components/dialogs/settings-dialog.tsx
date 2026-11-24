@@ -28,7 +28,7 @@ import { uiLanguages } from "@/lib/languages";
 import { useRef } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 
-function highlightCommand(text: string, command = "autosubs") {
+function highlightCommand(text: string, command = "captioncentre") {
   const parts = text.split(command);
   return parts.reduce<React.ReactNode[]>((result, part, index) => {
     if (index > 0) {
@@ -90,7 +90,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     }
   }, []);
 
-  // Command-line tool ("autosubs" on PATH). Status is queried when the dialog
+  // Command-line tool ("captioncentre" on PATH). Status is queried when the dialog
   // opens; install/uninstall are handled by the backend per-platform.
   type CliStatus = {
     installed: boolean;
@@ -279,7 +279,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                               t(
                                 "settings.cli.description",
                                 "Install the {{cmd}} command so you can transcribe files from any terminal.",
-                                { cmd: "autosubs" }
+                                { cmd: "captioncentre" }
                               )
                             )
                           : cliStatus.note ?? ""}

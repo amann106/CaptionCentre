@@ -301,7 +301,7 @@ function getLegacyTranscriptFilename(
 // Legacy transcripts location (pre-migration). Kept so we can move existing
 // data into the new app-local-data directory on first launch.
 async function getLegacyTranscriptsDir(): Promise<string> {
-  return await join(await documentDir(), "AutoSubs-Transcripts");
+  return await join(await documentDir(), "CaptionCentre-Transcripts");
 }
 
 // Migration runs at most once per process. Any errors are logged but not
@@ -405,7 +405,7 @@ export async function getAudioExportDir(): Promise<string> {
   // Other platforms keep using appLocalDataDir.
   const dir =
     platform() === "linux"
-      ? await join(await videoDir(), "AutoSubs")
+      ? await join(await videoDir(), "CaptionCentre")
       : await join(await appLocalDataDir(), "Audio");
 
   // Ensure the directory exists

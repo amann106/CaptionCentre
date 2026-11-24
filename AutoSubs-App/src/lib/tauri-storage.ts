@@ -41,7 +41,7 @@ export async function hasStoredValue(path: string, key: string): Promise<boolean
  * disk, and on read the persisted object is re-wrapped as
  * `{ state: <obj>, version: 0 }`.
  *
- * @param path - Tauri store file name (e.g. `"autosubs-store.json"`)
+ * @param path - Tauri store file name (e.g. `"captioncentre-store.json"`)
  * @param key - Key under which the state is stored within the file
  */
 export function createTauriStorage<T>(

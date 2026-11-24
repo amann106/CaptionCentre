@@ -119,7 +119,7 @@ export function ErrorReportDialog({
       }
 
       if (osName) params.set("os", osName)
-      if (appVersion) params.set("autosubs-version", appVersion)
+      if (appVersion) params.set("captioncentre-version", appVersion)
 
       const issueUrl = `${GITHUB_ISSUE_BASE}?${params.toString()}`
 

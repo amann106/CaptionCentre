@@ -3,7 +3,7 @@ import { getSubtitleDocumentPath, getAudioExportDir } from '@/utils/file-utils';
 import { Speaker, Template, TimelineInfo } from '@/types';
 
 /**
- * Error thrown when the AutoSubs Lua server (inside Resolve) reports a failure
+ * Error thrown when the CaptionCentre Lua server (inside Resolve) reports a failure
  * in its response body. Carries both the short user-facing message and the
  * underlying Resolve error so the frontend error dialog can surface both.
  */
@@ -58,7 +58,7 @@ function throwIfError(data: any, fallbackFunc?: string): void {
 }
 
 /**
- * Posts `payload` to the AutoSubs Lua server via a small Rust shim
+ * Posts `payload` to the CaptionCentre Lua server via a small Rust shim
  * (`resolve_bridge`) and returns the parsed JSON body.
  *
  * The bridge is a file mailbox, not HTTP: Resolve 21.1 sandboxes the Lua
@@ -94,7 +94,7 @@ async function callResolve(
   } catch (err) {
     console.error('[resolve-api] Failed to parse JSON response:', err, text);
     throw new Error(
-      `Invalid JSON response from AutoSubs server: ${text.slice(0, 200)}`,
+      `Invalid JSON response from the CaptionCentre Resolve script: ${text.slice(0, 200)}`,
     );
   }
 }

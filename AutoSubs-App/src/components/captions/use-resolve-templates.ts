@@ -9,12 +9,12 @@ import type { Template } from "@/types";
 const LOAD_TIMEOUT_MS = 60000;
 
 export interface ResolveTemplatesState {
-    /** Title templates in the project's media pool, minus the AutoSubs macro. */
+    /** Title templates in the project's media pool, minus the bundled caption macro. */
     templates: Template[];
     loading: boolean;
     loaded: boolean;
     error: string | null;
-    /** Whether the bundled AutoSubs macro was found or imported successfully. */
+    /** Whether the bundled caption macro was found or imported successfully. */
     hasAutoSubsTemplate: boolean;
     refresh: () => void;
 }
@@ -87,7 +87,7 @@ export function useResolveTemplates(active: boolean): ResolveTemplatesState {
     }, [load]);
 
     return {
-        // The AutoSubs macro is offered as its own source, so it never appears
+        // The bundled caption macro is offered as its own source, so it never appears
         // in the list of the user's own titles.
         templates: React.useMemo(
             () => templates.filter((template) => !isAutoSubsTemplate(template)),

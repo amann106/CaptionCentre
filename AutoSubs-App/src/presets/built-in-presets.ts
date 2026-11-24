@@ -50,7 +50,7 @@ export const BUILT_IN_PRESETS: CaptionPreset[] = [
     },
     {
         id: 'builtin:default',
-        name: 'AutoSubs Style',
+        name: 'CaptionCentre Style',
         description: 'Each word pops in as it is spoken - blue outline - no highlight',
         builtIn: true,
         version: 1,
