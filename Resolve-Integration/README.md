@@ -202,10 +202,12 @@ project's media pool. The Lua server expects it to hold a bin named
    `cc-<today>`). This bakes the macro text, the version, the names and the
    output path into **CaptionCentre - Build Caption Template.lua** in Resolve's
    `Scripts/Utility` folder, and empties `AutoSubs-App/.caption-template-build/`.
-2. In Resolve, open a scratch project (it gets a `CaptionCentre` bin and, for
-   the length of the run, a scratch timeline) and run
-   **Workspace → Scripts → CaptionCentre - Build Caption Template**. Watch
-   **Workspace → Console**.
+2. In Resolve, run **Workspace → Scripts → CaptionCentre - Build Caption
+   Template** and watch **Workspace → Console**. The script saves the open
+   project and switches to its own `CaptionCentre Template Build` project
+   (created on first use), which gets a `CaptionCentre` bin and, for the
+   length of the run, a scratch timeline. Stay in that project until the
+   script finishes: it stops if the project is switched.
 3. When the Console asks, drag the clip on video track 1 of the scratch
    timeline into the newly created `CaptionCentre` bin, which the script has
    selected. Resolve has no scripting call that turns a timeline clip into a

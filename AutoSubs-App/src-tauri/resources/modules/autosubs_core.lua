@@ -82,7 +82,11 @@ local templatesCache = { fingerprint = nil, list = nil }
 -- bookkeeping starts over and get_templates() will try the import again.
 -- The template list cache is per project too.
 local function refresh_project()
-    project = projectManager:GetCurrentProject()
+    local current = projectManager:GetCurrentProject()
+    if not current then
+        return
+    end
+    project = current
     mediaPool = project:GetMediaPool()
     local currentId = project:GetUniqueId()
     if currentId ~= lastProjectId then
@@ -3292,6 +3296,9 @@ local function bridge_claim(req_id, instance_id)
     return ok2 and final == mine
 end
 
+-- Requests that never touch the project skip the per-request refresh.
+local NO_PROJECT_HANDLERS = { Ping = true, GetVersion = true, Exit = true, ReloadServer = true }
+
 local function handle_request(req, instance_id)
     local quit, reload = false, false
     local data, _, jerr = json.decode(req.body, 1, nil)
@@ -3301,6 +3308,11 @@ local function handle_request(req, instance_id)
             local handler = handlers[data.func]
             if handler then
                 print("[CaptionCentre Server] " .. tostring(data.func))
+                -- The user may have switched projects since the last request;
+                -- a handle from a closed project can crash Resolve when used.
+                if not NO_PROJECT_HANDLERS[data.func] then
+                    refresh_project()
+                end
                 local result, control = handler(data)
                 body = safe_json(result == nil and { message = "OK" } or result)
                 if control then

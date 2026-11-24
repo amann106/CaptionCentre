@@ -167,7 +167,7 @@ function generate({ version, out }) {
   console.log(`✓ Generated ${outFile}`);
   console.log(`  Template clip: "${names.displayName} ${templateVersion}" in bin "${names.binName}"`);
   console.log(`  Resolve will export to: ${STAGED_DRB}`);
-  console.log('Next: open a scratch project in Resolve, run Workspace > Scripts > CaptionCentre - Build Caption Template,');
+  console.log('Next: in Resolve, run Workspace > Scripts > CaptionCentre - Build Caption Template (it opens its own project),');
   console.log('      follow its Console output, then run `npm run build-caption-template -- finalize`.');
 }
 

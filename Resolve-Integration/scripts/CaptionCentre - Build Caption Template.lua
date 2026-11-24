@@ -88,8 +88,12 @@ local function root_subfolder_ids(mediaPool)
     return ids
 end
 
+-- The build always runs in its own project, so it never touches real work.
+local BUILD_PROJECT_NAME = "CaptionCentre Template Build"
+
 -- State the cleanup has to undo, filled in as the steps run.
 local state = {
+    projectId = nil,
     project = nil,
     mediaPool = nil,
     previousTimeline = nil,
@@ -97,7 +101,23 @@ local state = {
     importedFolders = {},
 }
 
+-- Handles from a project that is no longer open are dangling: calling a
+-- method on one (e.g. bin:GetClipList after the user switched projects)
+-- crashes Resolve. Every step that touches the project checks this first.
+local function project_still_open()
+    if not state.projectId then return false end
+    local ok, same = pcall(function()
+        local current = resolve:GetProjectManager():GetCurrentProject()
+        return current ~= nil and current:GetUniqueId() == state.projectId
+    end)
+    return ok and same
+end
+
 local function cleanup()
+    if not project_still_open() then
+        log("The project was switched or closed during the build; nothing was cleaned up")
+        return
+    end
     local project, mediaPool = state.project, state.mediaPool
     pcall(function() resolve:OpenPage("edit") end)
     if project and state.previousTimeline then
@@ -324,6 +344,10 @@ local function wait_for_template_clip(timeline, mediaPool, bin)
     end
     local deadline = os.time() + DRAG_TIMEOUT_SECONDS
     while os.time() < deadline do
+        if not project_still_open() then
+            return nil, "the project was switched or closed while waiting for the drag; " ..
+                "run the script again and stay in '" .. BUILD_PROJECT_NAME .. "' until it finishes"
+        end
         for _, clip in ipairs(bin:GetClipList() or {}) do
             local id = clip:GetUniqueId()
             if not known[id] then
@@ -369,9 +393,21 @@ end
 local function run()
     if resolve == nil then return nil, "the Resolve scripting object is not available" end
     if fu == nil then return nil, "the Fusion scripting object is not available" end
-    local project = resolve:GetProjectManager():GetCurrentProject()
-    if not project then return nil, "open a (scratch) project first" end
+    -- Switch to (or create) the dedicated build project, saving whatever was open.
+    local pm = resolve:GetProjectManager()
+    local project = pm:GetCurrentProject()
+    if not project or project:GetName() ~= BUILD_PROJECT_NAME then
+        if project then
+            log("Saving '" .. tostring(project:GetName()) .. "' and switching to '" .. BUILD_PROJECT_NAME .. "'")
+            pm:SaveProject()
+        end
+        project = pm:LoadProject(BUILD_PROJECT_NAME) or pm:CreateProject(BUILD_PROJECT_NAME)
+        if not project then
+            return nil, "could not open or create the project '" .. BUILD_PROJECT_NAME .. "'"
+        end
+    end
     local mediaPool = project:GetMediaPool()
+    state.projectId = project:GetUniqueId()
     state.project, state.mediaPool = project, mediaPool
     state.previousTimeline = project:GetCurrentTimeline()
 

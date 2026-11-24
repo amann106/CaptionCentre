@@ -6,7 +6,7 @@
 
 When the macro changes, the caption bin must be regenerated before release. This is handled by the maintainer, not contributors, since the binary is opaque in code review and the app must be codesigned before shipping.
 
-The steps are in [the Resolve-Integration README](../README.md#rebuilding-the-caption-template-maintainers): `npm run build-caption-template` in `AutoSubs-App/`, then **Workspace → Scripts → CaptionCentre - Build Caption Template** in a scratch Resolve project (one manual drag of the finished clip into the new **CaptionCentre** bin), then `npm run build-caption-template -- finalize`.
+The steps are in [the Resolve-Integration README](../README.md#rebuilding-the-caption-template-maintainers): `npm run build-caption-template` in `AutoSubs-App/`, then **Workspace → Scripts → CaptionCentre - Build Caption Template** (it opens its own `CaptionCentre Template Build` project; one manual drag of the finished clip into the new **CaptionCentre** bin), then `npm run build-caption-template -- finalize`.
 
 What the app expects inside `caption-bin.drb`: a bin named **`CaptionCentre`** (`caption_style.BIN_NAME`) holding a Fusion title clip named **`CaptionCentre Caption <version>`** (`caption_style.DISPLAY_NAME` plus the string in `modules/caption_template_version.lua`), whose comp contains the macro root tool **`CaptionCentre`** (`caption_style.TOOL_NAME`, the `MacroOperator` name in `autosubs-macro.setting`) connected to `MediaOut1`, with the macro's inner Text+ tool still named `Template`. Let the scripts do the naming: the Node step reads all three names from `modules/caption_style.lua` and refuses to finalize a `.drb` whose bin or clip name does not match.
 
