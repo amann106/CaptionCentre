@@ -11,6 +11,8 @@
 # BtbN/FFmpeg-Builds), copied to AutoSubs-App/src-tauri/binaries/ (git-ignored).
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Windows' bsdtar reads zip/nupkg; a Git-for-Windows GNU tar earlier on PATH can't.
+$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $root = Join-Path $repoRoot 'vendor-cache'
 New-Item -ItemType Directory -Force $root | Out-Null
@@ -37,7 +39,7 @@ foreach ($p in $packages) {
     $dest = Join-Path $root $name
     if (-not (Test-Path $dest)) {
         New-Item -ItemType Directory -Force $dest | Out-Null
-        tar -xf $file -C $dest
+        & $tar -xf $file -C $dest
         if ($LASTEXITCODE -ne 0) { throw "could not extract $name" }
     }
     Write-Host "OK  $name"
@@ -119,7 +121,7 @@ Write-Host "OK  $($ffmpeg.Zip)"
 $ffName = [IO.Path]::GetFileNameWithoutExtension($ffmpeg.Zip)
 $ffExe = Join-Path $root "$ffName\bin\ffmpeg.exe"
 if (-not (Test-Path $ffExe)) {
-    tar -xf $ffZip -C $root "$ffName/bin/ffmpeg.exe" "$ffName/LICENSE.txt"
+    & $tar -xf $ffZip -C $root "$ffName/bin/ffmpeg.exe" "$ffName/LICENSE.txt"
     if ($LASTEXITCODE -ne 0) { throw "could not extract ffmpeg.exe from $($ffmpeg.Zip)" }
 }
 $version = (& $ffExe -hide_banner -version | Select-Object -First 1)

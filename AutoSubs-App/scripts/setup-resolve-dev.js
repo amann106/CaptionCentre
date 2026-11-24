@@ -101,7 +101,7 @@ function setupResolveDev() {
 
   const resolvePath = getResolveScriptsPath();
   const destFile = path.join(resolvePath, LAUNCHER_NAME);
-  const template = path.join(RESOURCES_DIR, LAUNCHER_NAME);
+  const template = path.join(__dirname, 'templates', LAUNCHER_NAME);
 
   // The mailbox must exist before its 8.3 short name can be looked up.
   const mailbox = mailboxDir();
