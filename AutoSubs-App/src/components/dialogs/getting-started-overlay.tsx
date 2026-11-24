@@ -5,7 +5,12 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { useResolve } from "@/contexts/ResolveContext";
 import { initI18n, normalizeUiLanguage } from "@/i18n";
 import { Button } from "@/components/ui/button";
-import { models, getFirstRecommendedModelForLanguage } from "@/lib/models";
+import {
+  models,
+  getFirstRecommendedModelForLanguage,
+  modelSupportsLanguage,
+  DEFAULT_MODEL_INDEX,
+} from "@/lib/models";
 import { languages, uiLanguages } from "@/lib/languages";
 import {
   Command,
@@ -74,15 +79,23 @@ export function GettingStartedOverlay() {
 
     updateSetting("language", selection);
 
-    // Auto-select first recommended model that supports the selected language
-    const recommendedModel = getFirstRecommendedModelForLanguage(selection);
-    if (recommendedModel) {
-      const modelIndex = models.findIndex(m => m.value === recommendedModel.value);
+    // Start on the default model (multilingual Whisper Large Turbo). Only if
+    // it can't transcribe the chosen language, fall back to the first
+    // recommended model that can.
+    if (modelSupportsLanguage(models[DEFAULT_MODEL_INDEX], selection)) {
+      updateSetting("model", DEFAULT_MODEL_INDEX);
+    } else {
+      const recommendedModel = getFirstRecommendedModelForLanguage(selection);
+      const modelIndex = recommendedModel
+        ? models.findIndex((m) => m.value === recommendedModel.value)
+        : -1;
       if (modelIndex !== -1) {
         updateSetting("model", modelIndex);
       }
     }
 
+    // FirstRunModelDownload picks this up and downloads the selected model.
+    updateSetting("firstRunDownloadPending", true);
     updateSetting("onboardingCompleted", true);
   };
 

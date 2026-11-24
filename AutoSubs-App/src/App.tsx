@@ -11,6 +11,7 @@ import { useProgress } from "@/contexts/ProgressContext"
 import { useTranslation } from "react-i18next"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { GettingStartedOverlay } from "@/components/dialogs/getting-started-overlay"
+import { FirstRunModelDownload } from "@/components/dialogs/first-run-model-download"
 import { DEFAULT_SETTINGS, useSettingsStore } from "@/stores/settings-store"
 import { EditorWorkspaceProviders } from "@/contexts/GlobalProvider"
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext"
@@ -362,6 +363,7 @@ function AppContentBody() {
           </div>
 
           {showGettingStarted && <GettingStartedOverlay />}
+          <FirstRunModelDownload />
       </div>
     </TooltipProvider>
   )

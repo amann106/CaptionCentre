@@ -531,6 +531,14 @@
     },
     "continue": "Get Started"
   },
+  "firstRunDownload": {
+    "downloading": "Downloading {{model}}",
+    "oneTime": "One-time download ({{size}}). You can keep working.",
+    "ready": "{{model}} is ready",
+    "failed": "Model download failed",
+    "retry": "Retry",
+    "later": "Later"
+  },
   "titlebar": {
     "subtitleHistory": {
       "title": "Subtitle History",

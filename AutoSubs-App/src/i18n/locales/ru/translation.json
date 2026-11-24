@@ -521,6 +521,14 @@
     },
     "continue": "Начать"
   },
+  "firstRunDownload": {
+    "downloading": "Загрузка: {{model}}",
+    "oneTime": "Разовая загрузка ({{size}}). Можно продолжать работу.",
+    "ready": "Модель {{model}} готова",
+    "failed": "Не удалось загрузить модель",
+    "retry": "Повторить",
+    "later": "Позже"
+  },
   "titlebar": {
     "subtitleHistory": {
       "title": "История субтитров",

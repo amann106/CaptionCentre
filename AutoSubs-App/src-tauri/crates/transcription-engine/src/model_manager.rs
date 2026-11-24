@@ -24,6 +24,11 @@ const STALL_TIMEOUT_SECS: u64 = 90;
 // Global download state to ensure only one download runs at a time
 static ACTIVE_DOWNLOAD: Lazy<Mutex<Option<Arc<CancellationToken>>>> = Lazy::new(|| Mutex::new(None));
 
+// Serialises pinned Whisper downloads: the first-run download and a transcription
+// can ask for the same model at once, and both would write the same temp file.
+// The second caller waits, then finds the verified file and returns at once.
+static PINNED_WHISPER_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+
 // Lightweight async progress adapter for hf-hub. It only records byte counters into
 // shared atomics; the actual percentage callback + cancellation handling happens on
 // the polling side, which is free to hold borrowed closures.
@@ -237,6 +242,10 @@ impl ModelManager {
         scale: f32,
     ) -> Result<PathBuf> {
         let (dir, dest) = self.pinned_whisper_paths(model, pin)?;
+        if validate_model_file(&dest).is_ok() {
+            return Ok(dest);
+        }
+        let _guard = PINNED_WHISPER_LOCK.lock().await;
         if validate_model_file(&dest).is_ok() {
             return Ok(dest);
         }

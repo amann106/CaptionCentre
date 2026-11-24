@@ -7,6 +7,7 @@ import {
   models,
   modelSupportsLanguage,
   getFirstRecommendedModelForLanguage,
+  DEFAULT_MODEL_INDEX,
 } from "@/lib/models";
 import { DEFAULT_PRESET_ID } from "@/presets/built-in-presets";
 import { createTauriStorage, hasStoredValue } from "@/lib/tauri-storage";
@@ -26,11 +27,14 @@ export const DEFAULT_SETTINGS: Settings = {
   // UI settings
   uiLanguage: "en",
   onboardingCompleted: false,
+  firstRunDownloadPending: false,
   showEnglishOnlyModels: false,
   subtitlePanelWidth: 340,
 
   // Processing settings
-  model: 0,
+  // Index into models.json. Stored settings keep their own index, so this
+  // only applies to new installs (and Reset Settings).
+  model: DEFAULT_MODEL_INDEX,
   language: "auto",
   translate: false,
   targetLanguage: "en",

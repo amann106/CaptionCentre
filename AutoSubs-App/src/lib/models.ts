@@ -147,6 +147,18 @@ export const models: Model[] = manifest.models.map((m) =>
 );
 
 /**
+ * The transcription model a new install starts with: multilingual, fast on a
+ * GPU and still usable on CPU. Settings store the selected model as an index
+ * into `models` (the order of models.json), so models.json must never be
+ * reordered; this resolves the id to its index.
+ */
+export const DEFAULT_MODEL_ID = "large-v3-turbo";
+export const DEFAULT_MODEL_INDEX = Math.max(
+  0,
+  models.findIndex((m) => m.value === DEFAULT_MODEL_ID),
+);
+
+/**
  * The most speakers the default diarization model can label. Asking for more
  * makes the backend fall back to the legacy model below.
  */

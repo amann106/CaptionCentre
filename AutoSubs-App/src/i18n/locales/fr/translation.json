@@ -511,6 +511,14 @@
     },
     "continue": "Commencer"
   },
+  "firstRunDownload": {
+    "downloading": "Téléchargement de {{model}}",
+    "oneTime": "Téléchargement unique ({{size}}). Vous pouvez continuer.",
+    "ready": "{{model}} est prêt",
+    "failed": "Échec du téléchargement du modèle",
+    "retry": "Réessayer",
+    "later": "Plus tard"
+  },
   "titlebar": {
     "subtitleHistory": {
       "title": "Historique des sous-titres",

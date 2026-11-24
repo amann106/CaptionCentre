@@ -511,6 +511,14 @@
     },
     "continue": "开始使用"
   },
+  "firstRunDownload": {
+    "downloading": "正在下载 {{model}}",
+    "oneTime": "仅需下载一次（{{size}}），可继续工作。",
+    "ready": "{{model}} 已就绪",
+    "failed": "模型下载失败",
+    "retry": "重试",
+    "later": "稍后"
+  },
   "titlebar": {
     "subtitleHistory": {
       "title": "字幕历史",

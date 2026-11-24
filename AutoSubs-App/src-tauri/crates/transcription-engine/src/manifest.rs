@@ -424,6 +424,16 @@ mod tests {
         }
     }
 
+    /// The app stores the selected model as an index into this list, so
+    /// reordering or removing entries would silently switch users to another
+    /// model. Append new models at the end and extend this list.
+    #[test]
+    fn model_order_is_stable() {
+        let ids: Vec<&str> = MANIFEST.models.iter().map(|m| m.id.as_str()).collect();
+        let expected = ["orukeet", "parakeet", "tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en", "large-v3-turbo", "large-v3", "moonshine-tiny", "moonshine-tiny-ar", "moonshine-tiny-zh", "moonshine-tiny-ja", "moonshine-tiny-ko", "moonshine-tiny-uk", "moonshine-tiny-vi", "moonshine-base", "sense-voice", "canary", "cohere", "gigaam-v3", "gigaam-multilingual", "omni-asr-1b-ctc"];
+        assert_eq!(&ids[..expected.len()], expected.as_slice());
+    }
+
     #[test]
     fn whisper_models_are_pinned() {
         for e in &MANIFEST.models {

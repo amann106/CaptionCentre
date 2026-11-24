@@ -184,6 +184,14 @@
     },
     "continue": "시작하기"
   },
+  "firstRunDownload": {
+    "downloading": "{{model}} 다운로드 중",
+    "oneTime": "최초 1회 다운로드({{size}}). 계속 작업할 수 있습니다.",
+    "ready": "{{model}} 준비 완료",
+    "failed": "모델 다운로드 실패",
+    "retry": "다시 시도",
+    "later": "나중에"
+  },
   "modelStatus": {
     "cached": "다운로드됨",
     "ram": "RAM:",

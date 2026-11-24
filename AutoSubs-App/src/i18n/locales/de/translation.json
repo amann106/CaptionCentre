@@ -511,6 +511,14 @@
     },
     "continue": "Los geht's"
   },
+  "firstRunDownload": {
+    "downloading": "{{model}} wird geladen",
+    "oneTime": "Einmaliger Download ({{size}}). Sie können weiterarbeiten.",
+    "ready": "{{model}} ist bereit",
+    "failed": "Modell-Download fehlgeschlagen",
+    "retry": "Erneut versuchen",
+    "later": "Später"
+  },
   "titlebar": {
     "subtitleHistory": {
       "title": "Untertitelverlauf",

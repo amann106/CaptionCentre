@@ -135,6 +135,10 @@ export interface Settings {
     // UI settings
     uiLanguage: SupportedUiLanguage;
     onboardingCompleted: boolean;
+    // Set when onboarding finishes; cleared once the selected model has been
+    // downloaded (or the user postpones it), so an interrupted first-run
+    // download resumes on the next launch.
+    firstRunDownloadPending: boolean;
     showEnglishOnlyModels: boolean;
     subtitlePanelWidth: number;
 
