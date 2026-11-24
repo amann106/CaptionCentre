@@ -11,6 +11,7 @@ name = "captioncentre"
 version = "1.0.0"
 description = "CaptionCentre: local AI subtitles for DaVinci Resolve"
 authors = ["amann106"]
+license = "MIT"
 edition = "2024"
 
 [env]

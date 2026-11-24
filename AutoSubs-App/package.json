@@ -23,7 +23,8 @@
     "test": "node --experimental-strip-types --test \"scripts/*.test.ts\"",
     "setup-resolve": "node scripts/setup-resolve-dev.js",
     "bundle-resolve": "node scripts/resolve-bundle.js",
-    "build-caption-template": "node scripts/build-caption-template.mjs"
+    "build-caption-template": "node scripts/build-caption-template.mjs",
+    "notices": "node scripts/generate-notices.mjs"
   },
   "dependencies": {
     "@fontsource/figtree": "^5.2.10",
