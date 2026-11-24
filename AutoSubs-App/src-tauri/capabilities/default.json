@@ -166,8 +166,8 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        { "url": "https://github.com/tmoroney/auto-subs" },
-        { "url": "https://github.com/tmoroney/auto-subs/*" }
+        { "url": "https://github.com/amann106/CaptionCentre" },
+        { "url": "https://github.com/amann106/CaptionCentre/*" }
       ]
     }
   ]

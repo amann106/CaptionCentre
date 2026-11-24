@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: >
-        Please [search existing issues](https://github.com/tmoroney/auto-subs/issues?q=is%3Aissue)
+        Please [search existing issues](https://github.com/amann106/CaptionCentre/issues?q=is%3Aissue)
         before submitting to avoid duplicates.
 
   - type: textarea

@@ -121,7 +121,7 @@ export function SettingsDropdown() {
           <DropdownMenuGroup>
             <DropdownMenuItem asChild className="cursor-pointer transition-none">
               <a
-                href="https://github.com/tmoroney/auto-subs"
+                href="https://github.com/amann106/CaptionCentre"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="group"

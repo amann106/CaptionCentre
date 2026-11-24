@@ -27,7 +27,7 @@ interface ErrorReportDialogProps {
   detail?: string
 }
 
-const GITHUB_ISSUE_BASE = "https://github.com/tmoroney/auto-subs/issues/new"
+const GITHUB_ISSUE_BASE = "https://github.com/amann106/CaptionCentre/issues/new"
 
 /**
  * Map Tauri's platform() name to the `os` dropdown values defined in
