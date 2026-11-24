@@ -89,17 +89,11 @@
     },
     "tracks": {
       "exportRange": {
-        "entire": "전체 타임라인",
         "inout": "인/아웃 포인트"
       },
-      "clearAll": "모두 지우기",
       "countSelected": "{{count}}개 트랙 선택됨",
       "createTrack": "타임라인을 찾을 수 없습니다",
-      "noneFound": "오디오 트랙을 찾을 수 없습니다.",
-      "noneSelected": "선택된 트랙 없음",
-      "selectAll": "모두 선택",
-      "selectedLabel": "{{label}} 선택됨",
-      "trackN": "트랙 {{n}}"
+      "noneSelected": "선택된 트랙 없음"
     },
     "rows": {
       "format": "서식",

@@ -172,16 +172,10 @@
     },
     "tracks": {
       "exportRange": {
-        "entire": "整个时间线",
         "inout": "入点/出点"
       },
-      "trackN": "轨道 {{n}}",
       "countSelected": "已选择 {{count}} 个轨道",
-      "selectedLabel": "已选择 {{label}}",
       "noneSelected": "未选择轨道",
-      "selectAll": "全选",
-      "clearAll": "清除全部",
-      "noneFound": "未找到音频轨道。",
       "createTrack": "未找到时间线"
     },
     "fileDrop": {

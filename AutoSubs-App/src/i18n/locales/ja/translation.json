@@ -89,17 +89,11 @@
     },
     "tracks": {
       "exportRange": {
-        "entire": "タイムライン全体",
         "inout": "イン/アウトポイント"
       },
-      "clearAll": "すべてクリア",
       "countSelected": "{{count}} トラック選択済み",
       "createTrack": "タイムラインが見つかりません",
-      "noneFound": "音声トラックが見つかりません。",
-      "noneSelected": "トラックが選択されていません",
-      "selectAll": "すべて選択",
-      "selectedLabel": "{{label}} が選択されました",
-      "trackN": "トラック {{n}}"
+      "noneSelected": "トラックが選択されていません"
     },
     "rows": {
       "format": "書式",

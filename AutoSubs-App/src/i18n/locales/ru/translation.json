@@ -174,16 +174,10 @@
     },
     "tracks": {
       "exportRange": {
-        "entire": "Весь таймлайн",
         "inout": "Точки In/Out"
       },
-      "trackN": "Дорожка {{n}}",
       "countSelected": "Выбрано дорожек: {{count}}",
-      "selectedLabel": "Выбрано: {{label}}",
       "noneSelected": "Дорожки не выбраны",
-      "selectAll": "Выбрать все",
-      "clearAll": "Снять выделение",
-      "noneFound": "Аудиодорожки не найдены.",
       "createTrack": "Таймлайн не найден"
     },
     "fileDrop": {

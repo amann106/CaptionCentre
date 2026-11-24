@@ -79,7 +79,7 @@ export function generateSrt(subtitles: Subtitle[], options?: GenerateSrtOptions)
             }
         }
 
-        // Prevent exact overlaps (SRT importers like Premiere prefer a small gap)
+        // Prevent exact overlaps (many SRT importers prefer a small gap)
         if (i > 0) {
             let prevEnd = Number(sanitized[i - 1].end);
             if (start <= prevEnd) {

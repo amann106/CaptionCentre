@@ -172,16 +172,10 @@
     },
     "tracks": {
       "exportRange": {
-        "entire": "Toute la timeline",
         "inout": "Points d'entrée/sortie"
       },
-      "trackN": "Piste {{n}}",
       "countSelected": "{{count}} pistes sélectionnées",
-      "selectedLabel": "{{label}} sélectionnée",
       "noneSelected": "Aucune piste sélectionnée",
-      "selectAll": "Tout sélectionner",
-      "clearAll": "Tout effacer",
-      "noneFound": "Aucune piste audio trouvée.",
       "createTrack": "Aucune timeline trouvée"
     },
     "fileDrop": {
