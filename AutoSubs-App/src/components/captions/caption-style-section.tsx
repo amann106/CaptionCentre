@@ -69,11 +69,11 @@ export function CaptionStyleSection({
             <div className="grid gap-2">
                 <SourceCard
                     icon={<Sparkles className="size-4" />}
-                    title={t("captions.style.autosubs.name")}
-                    description={t("captions.style.autosubs.description")}
+                    title={t("captions.style.captioncentre.name")}
+                    description={t("captions.style.captioncentre.description")}
                     selected={source === "autosubs"}
                     disabled={templates.loaded && !templates.hasAutoSubsTemplate}
-                    disabledReason={t("captions.style.autosubs.unavailable")}
+                    disabledReason={t("captions.style.captioncentre.unavailable")}
                     onSelect={selectAutoSubs}
                 />
                 <SourceCard

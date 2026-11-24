@@ -2,7 +2,7 @@ import { DiarizeBackend, Model } from "@/types";
 import manifestData from "../../models.json";
 
 /**
- * Centralized model definitions for AutoSubs.
+ * Centralized model definitions for CaptionCentre.
  *
  * The list of models — and where each is downloaded from — is defined once in
  * `AutoSubs-App/models.json`, which is also compiled into the Rust backend.

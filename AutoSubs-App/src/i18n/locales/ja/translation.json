@@ -171,7 +171,7 @@
     }
   },
   "gettingStarted": {
-    "title": "AutoSubs へようこそ",
+    "title": "CaptionCentre へようこそ",
     "description": "使用する言語を選択してください。インターフェース（利用可能な場合）と文字起こしに使用されます。",
     "selectLanguage": "言語を選択",
     "searchLanguage": "言語を検索...",
@@ -180,7 +180,7 @@
       "openResolve": "DaVinci Resolve を開いて以下に移動：",
       "workspace": "Workspace（上部メニュー）",
       "scripts": "Scripts",
-      "autosubs": "AutoSubs"
+      "captioncentre": "CaptionCentre"
     },
     "continue": "始める"
   },
@@ -418,7 +418,7 @@
     "export": "エクスポート"
   },
   "settings": {
-    "description": "AutoSubs の設定とオプションを構成します。",
+    "description": "CaptionCentre の設定とオプションを構成します。",
     "dtw": {
       "description": "Whisper モデルの単語単位のタイミング精度を向上",
       "title": "Whisper 単語タイミング調整",
@@ -531,7 +531,7 @@
         "canGetAudio": "タイムラインから音声を取得し、字幕を送信できます。",
         "cantConnect": "タイムラインに接続できません",
         "connected": "接続済み",
-        "openResolve": "Resolve で Workspace → Scripts → AutoSubs を実行してください。"
+        "openResolve": "Resolve で Workspace → Scripts → CaptionCentre を実行してください。"
       }
     },
     "status": {
@@ -569,8 +569,8 @@
       "loading": "テンプレートを読み込み中...",
       "noTemplates": "テンプレートが見つかりません。",
       "label": "字幕スタイル",
-      "autosubs": {
-        "name": "AutoSubs キャプション",
+      "captioncentre": {
+        "name": "CaptionCentre キャプション",
         "description": "単語ごとのアニメーションと使いやすいスタイル設定。",
         "unavailable": "このプロジェクトのメディアプールにありません。"
       },
@@ -599,7 +599,7 @@
       "applyAll": "タイムラインのスタイルを更新",
       "updating": "スタイルを更新中...",
       "success": "字幕クリップ{{count}}件を更新しました",
-      "noMatches": "一致するAutoSubsクリップがありません",
+      "noMatches": "一致するCaptionCentreクリップがありません",
       "partial": "{{updated}}件更新、{{failed}}件失敗",
       "failed": "タイムラインのスタイルを更新できませんでした"
     },

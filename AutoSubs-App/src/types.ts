@@ -187,7 +187,7 @@ export type CaptionStyle =
     | { source: "autosubs"; presetId: string }
     | { source: "resolve"; templateName: string };
 
-// Caption preset for the custom AutoSubs animated caption macro.
+// Caption preset for the bundled CaptionCentre animated caption macro.
 // `macroSettings` is an opaque table round-tripped through the Fusion macro's
 // built-in GetInputValues / SetInputValues helpers.
 export interface CaptionPreset {

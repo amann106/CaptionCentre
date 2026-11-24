@@ -1,6 +1,6 @@
 //! # Logging System
 //!
-//! This module provides a centralized logging system for AutoSubs based on `tracing`.
+//! This module provides a centralized logging system for CaptionCentre based on `tracing`.
 //! It is designed with three primary goals:
 //!
 //! 1. **Privacy**: Sensitive information (specifically user home directories) is
@@ -9,7 +9,7 @@
 //!    performance are never stalled by disk I/O.
 //!    In-memory logs are stored in a fixed-size ring buffer (`MEMORY_LOGS`).
 //! 3. **High Signal, Low Noise**: External libraries (hyper, reqwest) are filtered to
-//!    `WARN` level, while `autosubs` and `transcription_engine` are kept at `DEBUG` or `INFO`.
+//!    `WARN` level, while `captioncentre` and `transcription_engine` are kept at `DEBUG` or `INFO`.
 //!    Internal "chatty" traces (e.g., individual Whisper segments) are kept at `TRACE`
 //!    level and filtered out of standard logs.
 //!
@@ -153,8 +153,8 @@ fn cleanup_old_logs(log_dir: &Path) {
             continue;
         }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        // Only clean up autosubs log files, not the active log or exported logs
-        if !name.starts_with("autosubs.log") || name == "autosubs.log" {
+        // Only clean up captioncentre log files, not the active log or exported logs
+        if !name.starts_with("captioncentre.log") || name == "captioncentre.log" {
             continue;
         }
         let Ok(metadata) = entry.metadata() else { continue };
@@ -205,7 +205,7 @@ pub fn init_logging<R: Runtime>(app: &AppHandle<R>) {
 
     let log_dir_redacted = redact_paths(&log_dir.to_string_lossy());
 
-    let file_appender = tracing_appender::rolling::daily(&log_dir, "autosubs.log");
+    let file_appender = tracing_appender::rolling::daily(&log_dir, "captioncentre.log");
     let (nb_writer, guard) = tracing_appender::non_blocking(file_appender);
 
     if let Ok(mut g) = FILE_GUARD.lock() {
@@ -235,7 +235,7 @@ pub fn init_logging<R: Runtime>(app: &AppHandle<R>) {
                 .add_directive("hyper_util=warn".parse().unwrap())
                 .add_directive("reqwest=warn".parse().unwrap())
                 .add_directive("tauri=info".parse().unwrap())
-                .add_directive("autosubs=debug".parse().unwrap())
+                .add_directive("captioncentre=debug".parse().unwrap())
                 .add_directive("transcription_engine=debug".parse().unwrap())
                 .add_directive("whisper_rs=warn".parse().unwrap())
                 .add_directive("ort=warn".parse().unwrap())
@@ -247,10 +247,10 @@ pub fn init_logging<R: Runtime>(app: &AppHandle<R>) {
         .with(mem_layer);
     let _ = tracing::subscriber::set_global_default(subscriber);
 
-    tracing::info!(target: "autosubs", path = %log_dir_redacted, "logging initialized");
+    tracing::info!(target: "captioncentre", path = %log_dir_redacted, "logging initialized");
     tracing::info!(
-        target: "autosubs",
-        "autosubs v{} ({} {})",
+        target: "captioncentre",
+        "CaptionCentre v{} ({} {})",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -292,7 +292,7 @@ pub fn export_backend_logs<R: Runtime>(app: AppHandle<R>) -> Result<String, Stri
     };
 
     // Write to a deterministic filename so users can find it easily
-    let out_path = dir.join("autosubs-export.log");
+    let out_path = dir.join("captioncentre-export.log");
     fs::write(&out_path, content).map_err(|e| e.to_string())?;
 
     Ok(out_path.to_string_lossy().to_string())

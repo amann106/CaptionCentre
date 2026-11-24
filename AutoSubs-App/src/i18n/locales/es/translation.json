@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "Ajustes",
-    "description": "Configura tus preferencias y opciones de AutoSubs.",
+    "description": "Configura tus preferencias y opciones de CaptionCentre.",
     "gpu": {
       "title": "Aceleración por GPU",
       "description": "Usa la GPU para una transcripción más rápida"
@@ -498,7 +498,7 @@
     }
   },
   "gettingStarted": {
-    "title": "Bienvenido a AutoSubs",
+    "title": "Bienvenido a CaptionCentre",
     "description": "Selecciona el idioma que hablas. Se usará para la interfaz (si está disponible) y la transcripción.",
     "selectLanguage": "Seleccionar idioma",
     "searchLanguage": "Buscar idiomas...",
@@ -507,7 +507,7 @@
       "openResolve": "Abre DaVinci Resolve y ve a:",
       "workspace": "Workspace (menú superior)",
       "scripts": "Scripts",
-      "autosubs": "AutoSubs"
+      "captioncentre": "CaptionCentre"
     },
     "continue": "Empezar"
   },
@@ -531,7 +531,7 @@
         "connected": "Conectado",
         "canGetAudio": "Puedes obtener el audio de la línea de tiempo y añadirle subtítulos.",
         "cantConnect": "No se puede conectar a la línea de tiempo",
-        "openResolve": "Abre Resolve y ejecuta Workspace → Scripts → AutoSubs."
+        "openResolve": "Abre Resolve y ejecuta Workspace → Scripts → CaptionCentre."
       }
     },
     "standalone": {
@@ -569,8 +569,8 @@
       "loading": "Cargando plantillas...",
       "noTemplates": "No se encontraron plantillas.",
       "label": "Estilo de subtítulos",
-      "autosubs": {
-        "name": "Subtítulos AutoSubs",
+      "captioncentre": {
+        "name": "Subtítulos CaptionCentre",
         "description": "Animación palabra por palabra con controles simples.",
         "unavailable": "No está en el pool de medios del proyecto."
       },
@@ -599,7 +599,7 @@
       "applyAll": "Actualizar estilos",
       "updating": "Actualizando estilos...",
       "success": "Se actualizaron {{count}} clips",
-      "noMatches": "No se encontraron clips de AutoSubs",
+      "noMatches": "No se encontraron clips de CaptionCentre",
       "partial": "{{updated}} actualizados, {{failed}} con error",
       "failed": "No se pudieron actualizar los estilos"
     },

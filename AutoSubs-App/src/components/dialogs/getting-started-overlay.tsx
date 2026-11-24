@@ -119,7 +119,7 @@ export function GettingStartedOverlay() {
                 <MoveRight className="size-3" />
                 <b>{t("gettingStarted.resolveNote.scripts")}</b>
                 <MoveRight className="size-3" />
-                <b>{t("gettingStarted.resolveNote.autosubs")}</b>
+                <b>{t("gettingStarted.resolveNote.captioncentre")}</b>
               </div>
             </p>
           </div>

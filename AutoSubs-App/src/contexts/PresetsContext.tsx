@@ -4,7 +4,7 @@ import { CaptionPreset } from '@/types';
 import { BUILT_IN_PRESETS, DEFAULT_PRESET_ID, isBuiltInPresetId } from '@/presets/built-in-presets';
 import { deletePresetPreview } from '@/lib/caption-previews';
 
-const STORE_FILE = 'autosubs-presets.json';
+const STORE_FILE = 'captioncentre-presets.json';
 const STORE_KEY = 'userPresets';
 const PREVIEW_IMAGES_KEY = 'previewImages';
 

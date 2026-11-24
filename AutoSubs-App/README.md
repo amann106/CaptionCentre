@@ -1,6 +1,6 @@
-# AutoSubs App
+# CaptionCentre App
 
-A cross-platform desktop app for generating subtitles with speaker diarization, translation, and DaVinci Resolve integration — powered by AI transcription models running locally on your machine.
+The CaptionCentre desktop app (Windows) for generating subtitles with speaker diarization, translation, and DaVinci Resolve integration — powered by AI transcription models running locally on your machine.
 
 ## Documentation
 
@@ -91,11 +91,7 @@ graph TB
 
 ## Model Cache Location
 
-AI transcription models are downloaded to the app's cache directory. The location varies by platform:
-
-- **macOS**: `~/Library/Caches/com.autosubs/models`
-- **Linux**: `~/.cache/com.autosubs/models` (or `$XDG_CACHE_HOME/com.autosubs/models` if set)
-- **Windows**: `%LOCALAPPDATA%\com.autosubs\models` (typically `C:\Users\{username}\AppData\Local\com.autosubs\models`)
+AI transcription models are downloaded to the app's cache directory: `%LOCALAPPDATA%\com.captioncentre.app\models` (typically `C:\Users\{username}\AppData\Local\com.captioncentre.app\models`).
 
 The cache directory is automatically created on first model download. Models can be managed through the app's model selection UI.
 
@@ -105,4 +101,4 @@ For development setup, build commands, and platform-specific prerequisites, see 
 
 ## Detailed Documentation
 
-For in-depth architecture docs, component breakdowns, and to ask questions about the codebase, visit **[AutoSubs on DeepWiki](https://deepwiki.com/tmoroney/auto-subs)** — it provides detailed documentation with agentic search and Q&A.
+CaptionCentre is based on [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney. For in-depth architecture docs of the upstream codebase, which this app still largely shares, see **[AutoSubs on DeepWiki](https://deepwiki.com/tmoroney/auto-subs)**.

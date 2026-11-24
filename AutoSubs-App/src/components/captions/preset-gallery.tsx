@@ -56,7 +56,7 @@ interface PresetGalleryProps {
   onEditPreset: (preset: CaptionPreset | null) => void;
 }
 
-/** Grid of AutoSubs caption styles, with per preset actions in an overflow menu. */
+/** Grid of CaptionCentre caption styles, with per preset actions in an overflow menu. */
 export function PresetGallery({
   presets,
   selectedPresetId,
@@ -83,7 +83,8 @@ export function PresetGallery({
   async function handleExport(preset: CaptionPreset) {
     try {
       const json = presets.exportJson(preset.id);
-      const defaultPath = `${await downloadDir()}/${slug(preset.name)}.autosubs-preset.json`;
+      // Import takes any .json, so .autosubs-preset.json files still load.
+      const defaultPath = `${await downloadDir()}/${slug(preset.name)}.captioncentre-preset.json`;
       const target = await save({
         defaultPath,
         filters: [{ name: "JSON", extensions: ["json"] }],

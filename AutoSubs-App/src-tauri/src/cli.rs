@@ -1,6 +1,6 @@
 //! Headless command-line interface.
 //!
-//! AutoSubs is a Tauri desktop app, but when it is launched with a subcommand
+//! CaptionCentre is a Tauri desktop app, but when it is launched with a subcommand
 //! (currently just `transcribe`) we run without showing the window, do the work,
 //! print the result, and exit. This lets AI agents and terminal users drive the
 //! transcription engine directly.
@@ -108,7 +108,7 @@ pub async fn run<R: Runtime>(app: AppHandle<R>) -> ! {
     // `--version`: the plugin signals it via the presence of a "version" arg but
     // does not provide the string, so print the app version ourselves.
     if matches.args.contains_key("version") {
-        println!("autosubs {}", app.package_info().version);
+        println!("captioncentre {}", app.package_info().version);
         flush_and_exit(0);
     }
 
@@ -149,7 +149,7 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
     let input = match arg_str(&m, "input") {
         Some(p) => p,
         None => {
-            eprintln!("autosubs: missing required <input> file path");
+            eprintln!("captioncentre: missing required <input> file path");
             flush_and_exit(2);
         }
     };
@@ -171,7 +171,7 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
             Some(d) => Some(d),
             None => {
                 eprintln!(
-                    "autosubs: unknown density '{s}' (expected less, standard, more, single, or custom)"
+                    "captioncentre: unknown density '{s}' (expected less, standard, more, single, or custom)"
                 );
                 flush_and_exit(2);
             }
@@ -182,7 +182,7 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
     let diarize_backend = arg_str(&m, "diarize-model");
     if let Some(name) = diarize_backend.as_deref() {
         if transcription_engine::DiarizeBackend::from_name(name).is_none() {
-            eprintln!("autosubs: unknown diarize model '{name}' (expected sortformer or pyannote)");
+            eprintln!("captioncentre: unknown diarize model '{name}' (expected sortformer or pyannote)");
             flush_and_exit(2);
         }
     }
@@ -190,12 +190,12 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
     let translate = arg_flag(&m, "translate");
     let forced_alignment = arg_flag(&m, "forced-alignment");
     if translate && forced_alignment {
-        eprintln!("autosubs: --forced-alignment cannot be used with --translate");
+        eprintln!("captioncentre: --forced-alignment cannot be used with --translate");
         flush_and_exit(2);
     }
     if forced_alignment {
         eprintln!(
-            "autosubs: MMS forced-alignment weights may be downloaded (317MB); CC BY-NC 4.0, noncommercial use"
+            "captioncentre: MMS forced-alignment weights may be downloaded (317MB); CC BY-NC 4.0, noncommercial use"
         );
     }
 
@@ -236,7 +236,7 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
     let format = match resolve_format(arg_str(&m, "format").as_deref(), output.as_deref()) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("autosubs: {e}");
+            eprintln!("captioncentre: {e}");
             flush_and_exit(2);
         }
     };
@@ -246,7 +246,7 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
     // bar on a TTY, or as one line per high-level stage when stderr is piped (so an
     // agent capturing stderr gets clean, non-spammy output). stdout stays JSON-only.
     let is_tty = std::io::stderr().is_terminal();
-    eprintln!("autosubs: starting (model={})", options.model);
+    eprintln!("captioncentre: starting (model={})", options.model);
 
     let events = app.clone();
     let last_stage: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
@@ -266,7 +266,7 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
             let _ = err.flush();
         } else if let Ok(mut last) = last_stage_cb.lock() {
             if last.as_deref() != Some(stage) {
-                eprintln!("autosubs: {}...", stage_label(stage).to_lowercase());
+                eprintln!("captioncentre: {}...", stage_label(stage).to_lowercase());
                 *last = Some(stage.to_string());
             }
         }
@@ -297,7 +297,7 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
                     if let Err(e) = std::fs::write(&path, &rendered) {
                         fail(&format!("failed to write '{path}': {e}"));
                     }
-                    eprintln!("autosubs: wrote {} to {path}", format.name());
+                    eprintln!("captioncentre: wrote {} to {path}", format.name());
                 }
                 None => print!("{rendered}"),
             }
@@ -566,15 +566,15 @@ fn help_text(m: &Matches) -> Option<String> {
 // ---------------------------------------------------------------------------
 // In-app "Install command-line tool" support (VS Code style).
 //
-// Puts an `autosubs` command on the user's PATH so the headless CLI can be run
+// Puts an `captioncentre` command on the user's PATH so the headless CLI can be run
 // as a bare command from any terminal. Linux packages already install
-// `/usr/bin/autosubs`, so there it is reported as available and managed by the
+// `/usr/bin/captioncentre`, so there it is reported as available and managed by the
 // package manager (the in-app action is a no-op).
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
 pub struct CliStatus {
-    /// `autosubs` currently resolves on PATH (or the managed symlink exists).
+    /// `captioncentre` currently resolves on PATH (or the managed symlink exists).
     installed: bool,
     /// Whether the in-app Install/Remove action applies on this OS.
     manageable: bool,
@@ -585,9 +585,9 @@ pub struct CliStatus {
 }
 
 #[cfg(target_os = "macos")]
-const MACOS_CLI_LINK: &str = "/usr/local/bin/autosubs";
+const MACOS_CLI_LINK: &str = "/usr/local/bin/captioncentre";
 
-/// Report whether the `autosubs` command is on the user's PATH and whether the
+/// Report whether the `captioncentre` command is on the user's PATH and whether the
 /// in-app button can manage it on this platform.
 #[tauri::command]
 pub fn cli_command_status() -> CliStatus {
@@ -616,20 +616,20 @@ pub fn cli_command_status() -> CliStatus {
     }
     #[cfg(target_os = "linux")]
     {
-        let found = which::which("autosubs").ok();
+        let found = which::which("captioncentre").ok();
         CliStatus {
             installed: found.is_some(),
             manageable: false,
             location: found.map(|p| p.to_string_lossy().to_string()),
             note: Some(
-                "On Linux the `autosubs` command is installed and managed by your package (deb/rpm)."
+                "On Linux the `captioncentre` command is installed and managed by your package (deb/rpm)."
                     .to_string(),
             ),
         }
     }
 }
 
-/// Add `autosubs` to the user's PATH. Returns the refreshed status.
+/// Add `captioncentre` to the user's PATH. Returns the refreshed status.
 #[tauri::command]
 pub fn install_cli_command() -> Result<CliStatus, String> {
     #[cfg(target_os = "macos")]
@@ -644,7 +644,7 @@ pub fn install_cli_command() -> Result<CliStatus, String> {
             );
             run_admin_macos(
                 &script,
-                "AutoSubs needs your administrator password to install the `autosubs` command.",
+                "CaptionCentre needs your administrator password to install the `captioncentre` command.",
             )?;
         }
     }
@@ -659,13 +659,13 @@ pub fn install_cli_command() -> Result<CliStatus, String> {
     #[cfg(target_os = "linux")]
     {
         return Err(
-            "On Linux the `autosubs` command is managed by your package manager.".to_string(),
+            "On Linux the `captioncentre` command is managed by your package manager.".to_string(),
         );
     }
     Ok(cli_command_status())
 }
 
-/// Remove the `autosubs` command from the user's PATH. Returns refreshed status.
+/// Remove the `captioncentre` command from the user's PATH. Returns refreshed status.
 #[tauri::command]
 pub fn uninstall_cli_command() -> Result<CliStatus, String> {
     #[cfg(target_os = "macos")]
@@ -674,7 +674,7 @@ pub fn uninstall_cli_command() -> Result<CliStatus, String> {
             let script = format!("rm -f {}", sh_quote(MACOS_CLI_LINK));
             run_admin_macos(
                 &script,
-                "AutoSubs needs your administrator password to remove the `autosubs` command.",
+                "CaptionCentre needs your administrator password to remove the `captioncentre` command.",
             )?;
         }
     }
@@ -686,7 +686,7 @@ pub fn uninstall_cli_command() -> Result<CliStatus, String> {
     #[cfg(target_os = "linux")]
     {
         return Err(
-            "On Linux the `autosubs` command is managed by your package manager.".to_string(),
+            "On Linux the `captioncentre` command is managed by your package manager.".to_string(),
         );
     }
     Ok(cli_command_status())
@@ -698,7 +698,7 @@ fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// Try to create the `autosubs` symlink without elevation. Returns `Ok` on
+/// Try to create the `captioncentre` symlink without elevation. Returns `Ok` on
 /// success or if the link already points to `exe`. Any error causes a fallback
 /// to the privileged AppleScript path.
 #[cfg(target_os = "macos")]
@@ -715,7 +715,7 @@ fn macos_create_link_unprivileged(exe: &str, link: &str) -> Result<(), std::io::
     // Create a temporary symlink alongside the destination and atomically
     // rename it into place. This ensures the old link is never removed
     // before the new link is created, even if the operation is interrupted.
-    let temp_name = format!(".autosubs.{}.tmp", std::process::id());
+    let temp_name = format!(".captioncentre.{}.tmp", std::process::id());
     let temp_link = link_path.with_file_name(&temp_name);
 
     let cleanup = || {
@@ -731,7 +731,7 @@ fn macos_create_link_unprivileged(exe: &str, link: &str) -> Result<(), std::io::
     Ok(())
 }
 
-/// Try to remove the `autosubs` symlink without elevation. `Ok` is returned
+/// Try to remove the `captioncentre` symlink without elevation. `Ok` is returned
 /// when the link is gone (or never existed); an error causes a fallback to the
 /// privileged AppleScript path.
 #[cfg(target_os = "macos")]
@@ -826,18 +826,30 @@ fn run_powershell(script: &str) -> Result<(), String> {
     }
 }
 
-/// Append `dir` to the persistent user PATH (setting it broadcasts the change so
-/// newly opened terminals pick it up). User scope needs no administrator rights.
+/// Append `dir` (this install's own folder, so the `CaptionCentre.exe` in it
+/// answers to `captioncentre`) to the persistent user PATH. Setting it
+/// broadcasts the change so newly opened terminals pick it up; user scope needs
+/// no administrator rights. Only an exact entry for `dir` counts as present, and
+/// no other entry (an AutoSubs install's folder, for one) is changed.
 #[cfg(target_os = "windows")]
 fn windows_set_user_path_append(dir: &str) -> Result<(), String> {
+    let dir = ps_single_quote(dir);
     let script = format!(
-        "$p=[Environment]::GetEnvironmentVariable('Path','User'); if([string]::IsNullOrEmpty($p)){{$p=''}}; if($p -notlike '*{dir}*'){{ if($p -and -not $p.EndsWith(';')){{$p+=';'}}; $p+='{dir}'; [Environment]::SetEnvironmentVariable('Path',$p,'User') }}"
+        "$d='{dir}'.TrimEnd('\\'); $p=[Environment]::GetEnvironmentVariable('Path','User'); if([string]::IsNullOrEmpty($p)){{$p=''}}; if(-not ($p.Split(';') | Where-Object {{ $_.TrimEnd('\\') -eq $d }})){{ if($p -and -not $p.EndsWith(';')){{$p+=';'}}; $p+=$d; [Environment]::SetEnvironmentVariable('Path',$p,'User') }}"
     );
     run_powershell(&script)
 }
 
+/// Escape a value for a single-quoted PowerShell string (`'` becomes `''`).
+#[cfg(target_os = "windows")]
+fn ps_single_quote(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// Remove only the exact entry for `dir` from the persistent user PATH.
 #[cfg(target_os = "windows")]
 fn windows_remove_user_path(dir: &str) -> Result<(), String> {
+    let dir = ps_single_quote(dir);
     let script = format!(
         "$d='{dir}'.TrimEnd('\\'); $p=[Environment]::GetEnvironmentVariable('Path','User'); if($p){{ $parts=$p.Split(';') | Where-Object {{ $_ -and ($_.TrimEnd('\\') -ne $d) }}; [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User') }}"
     );

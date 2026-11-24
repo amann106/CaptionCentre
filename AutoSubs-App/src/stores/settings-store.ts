@@ -14,7 +14,7 @@ import { createTauriStorage, hasStoredValue } from "@/lib/tauri-storage";
 // ─── Store file config ────────────────────────────────────────────────────
 // Same file + key as the previous SettingsContext so existing user data
 // continues to load without migration.
-const STORE_FILE = "autosubs-store.json";
+const STORE_FILE = "captioncentre-store.json";
 const STORE_KEY = "settings";
 
 // ─── Default settings ─────────────────────────────────────────────────────

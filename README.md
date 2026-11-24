@@ -1,96 +1,53 @@
-# AutoSubs
+# CaptionCentre
 
-Local-first AI subtitles. No cloud, no subscription, no data leaving your machine.
+Free, local AI subtitles for **DaVinci Resolve 21.2 on Windows**. No cloud, no subscription, no account, and no audio leaving your PC.
 
-Use it as a standalone app, or connect to **DaVinci Resolve**.
+- 🎙️ **Speech to subtitles:** turns your timeline audio (or any audio or video file) into accurate, timestamped subtitles. Pick from several AI models, from fast and lightweight to maximum accuracy.
+- 👥 **Speaker labels:** detects who is speaking and labels each speaker, so you can give each person their own caption style.
+- 🌍 **Many languages:** transcribe or translate almost any language, all processed on your own machine.
+- ✨ **Animated captions:** sends word-by-word animated captions, or any Text+ title from your media pool, straight onto your Resolve timeline.
 
-- 🎙️ **Speech to Subtitles:** Turns audio or video into accurate, timestamped subtitles. Pick from several AI models, from fast and lightweight to maximum accuracy.
-- 👥 **Speaker Labels:** Automatically detects who is speaking and labels each speaker, so you can give each person their own style.
-- 🌍 **1,000+ Languages:** Transcribe or translate almost any language, all processed on your own machine.
-- 💻 **Mac, Windows & Linux:** Works on Apple Silicon and Intel Macs, Windows, and Linux. Everything runs offline.
-
-[![Downloads](https://img.shields.io/endpoint?url=https://tom-moroney.com/release-tracker/data/badge-downloads.json)](https://tom-moroney.com/release-tracker/)
-[![Weekly App Opens](https://img.shields.io/endpoint?url=https://tom-moroney.com/release-tracker/data/badge-weekly-users.json&style=flat)](https://tom-moroney.com/release-tracker/)
-[![New Downloads / Week](https://img.shields.io/endpoint?url=https://tom-moroney.com/release-tracker/data/badge-weekly-downloads.json)](https://tom-moroney.com/release-tracker/)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/tmoroney/auto-subs)
-
-<img width="600" alt="AutoSubs UI" src="https://github.com/user-attachments/assets/5a95ef0c-43c7-426c-9d7b-ed3af4974a5c" />
+CaptionCentre also runs on its own as a standalone app, without Resolve.
 
 ---
 
 ## Download
 
-| Platform | Installer |
-|---|---|
-| 🪟 Windows | [AutoSubs-windows-x86_64.exe](https://github.com/tmoroney/auto-subs/releases/latest/download/AutoSubs-windows-x86_64.exe) |
-| 🍎 macOS (Apple Silicon) | [AutoSubs-Mac-ARM.pkg](https://github.com/tmoroney/auto-subs/releases/latest/download/AutoSubs-Mac-ARM.pkg) |
-| 🍎 macOS (Intel) | [AutoSubs-Mac-Intel.pkg](https://github.com/tmoroney/auto-subs/releases/latest/download/AutoSubs-Mac-Intel.pkg) |
-| 🐧 Linux (Debian/Ubuntu) | [AutoSubs-linux-x86_64.deb](#linux-install) |
-| 🐧 Linux (Fedora/openSUSE) | [AutoSubs-linux-x86_64.rpm](https://github.com/tmoroney/auto-subs/releases/latest/download/AutoSubs-linux-x86_64.rpm) |
+Get the latest Windows installer from the **[Releases page](https://github.com/amann106/CaptionCentre/releases)**.
 
-### macOS Homebrew
+## Install
 
-macOS users can also install AutoSubs with Homebrew:
-```bash
-brew install --cask auto-subs
-```
+1. Download the `.exe` installer from the [Releases page](https://github.com/amann106/CaptionCentre/releases).
+2. Run it. Windows SmartScreen may show **"Windows protected your PC"** because the installer is new and not yet widely downloaded. Click **More info**, then **Run anyway**.
+3. Follow the installer. When it finishes, CaptionCentre is ready to use from Resolve.
 
-### Linux install
+## Use it in DaVinci Resolve
 
-**Debian/Ubuntu (.deb):**
-```bash
-wget https://github.com/tmoroney/auto-subs/releases/latest/download/AutoSubs-linux-x86_64.deb
-sudo apt install ./AutoSubs-linux-x86_64.deb
-```
+1. Open DaVinci Resolve and your project.
+2. In the top menu, choose **Workspace → Scripts → CaptionCentre**. This connects Resolve to the app and opens CaptionCentre.
+3. Pick your timeline audio, model and language, then click **Transcribe**.
+4. Check the subtitles and speakers, choose a caption style, and send them to your timeline.
 
-**Fedora/openSUSE (.rpm):**
-Download [AutoSubs-linux-x86_64.rpm](https://github.com/tmoroney/auto-subs/releases/latest/download/AutoSubs-linux-x86_64.rpm) and open it with your package manager.
+Run **Workspace → Scripts → CaptionCentre** once each time you start Resolve.
 
----
+## Use it on its own
 
-## Quick Start
+1. Open CaptionCentre from the Start menu and select an audio or video file.
+2. Pick your model and language or translation options.
+3. Click **Transcribe**, then edit speakers and subtitles as needed.
+4. Export as SRT or text, or copy to the clipboard.
 
-### Standalone Mode
-1. Launch AutoSubs and select an audio or video file.
-2. Pick your model and language/translation options.
-3. Click **Transcribe**. Edit speakers and subtitles as needed.
-4. Export as SRT, text, or copy to clipboard.
+### Command line
 
-### DaVinci Resolve Mode
-1. Open DaVinci Resolve → **Workspace → Scripts → AutoSubs**.
-2. Select your timeline/audio source and settings.
-3. Click **Transcribe**. Edit speakers and subtitles as needed.
-4. Send styled subtitles back to Resolve.
-
-> [!WARNING]
-> Mac App Store version not supported - download DaVinci Resolve from [blackmagicdesign.com](https://www.blackmagicdesign.com/products/davinciresolve/) instead.
-
-### Command Line Interface
-
-For command-line usage, see the **[CLI Guide](CLI.md)** with complete reference, examples, and troubleshooting.
-
----
-
-## Documentation
-
-- **[CLI Guide](CLI.md)** - Command-line interface reference
-- **[Contributing Guide](CONTRIBUTING.md)** - Development setup and contribution workflow
-- **[AutoSubs-App README](AutoSubs-App/README.md)** - Technical architecture and code organization
-- **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
-- **[Arch Linux](docs/arch-linux.md)** - Dependencies, Wayland compositing, and Resolve paths on Arch
-
-> [!TIP]
-> I highly recommend checking out **[DeepWiki](https://deepwiki.com/tmoroney/auto-subs)** for asking questions and understanding the codebase.
->
-> [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/tmoroney/auto-subs)
+CaptionCentre can also transcribe from a terminal. See the **[CLI Guide](CLI.md)**.
 
 ---
 
 ## Supported Models
 
-AutoSubs ships with several local transcription model families. All run fully on-device — nothing is sent to the cloud. Models are downloaded on demand from the in-app Model Manager.
+CaptionCentre ships with several local transcription model families. All run fully on your PC; nothing is sent to the cloud. Models are downloaded on demand from the in-app Model Manager.
 
-> Accuracy is a relative 1–4 rating within AutoSubs (higher is better). Sizes and RAM figures are approximate.
+> Accuracy is a relative 1–4 rating within CaptionCentre (higher is better). Sizes and RAM figures are approximate.
 
 ### Whisper
 
@@ -122,7 +79,7 @@ Useful Sensors' Moonshine, via ONNX Runtime. The `tiny` English model is quantiz
 
 ### Parakeet
 
-NVIDIA's Parakeet-TDT-0.6B-v3 (int8 ONNX). Fast and accurate, with support for 25 European languages plus Russian and Ukrainian. Orukeet is a community variant on the same engine — faster and more accurate than Parakeet, with weights under CC BY-SA 4.0.
+NVIDIA's Parakeet-TDT-0.6B-v3 (int8 ONNX). Fast and accurate, with support for 25 European languages plus Russian and Ukrainian. Orukeet is a community variant on the same engine, faster and more accurate than Parakeet, with weights under CC BY-SA 4.0.
 
 | Model | Size | RAM | Languages | Accuracy |
 |---|---|---|---|---|
@@ -155,13 +112,13 @@ Cohere Transcribe (int4 ONNX). The highest-accuracy option for a focused set of 
 
 ### GigaAM
 
-Sber's GigaAM v3 (int8 ONNX). A Conformer model trained on 700k hours of Russian speech — the most accurate option for Russian audio. The end-to-end CTC variant outputs punctuated, normalized text.
+Sber's GigaAM v3 (int8 ONNX). A Conformer model trained on 700k hours of Russian speech, and the most accurate option for Russian audio. The end-to-end CTC variant outputs punctuated, normalized text.
 
 | Model | Size | RAM | Languages | Accuracy |
 |---|---|---|---|---|
 | gigaam-v3 | 225 MB | 2 GB | Russian, English | ★★★★ |
 
-GigaAM Multilingual (600M, int8 ONNX) covers Central Asian languages that the other models handle poorly — Whisper large v3 scores 58–110% WER on Kazakh, Kyrgyz and Uzbek. It uses a character-wise CTC head, so unlike GigaAM v3 its output has no punctuation or capitalization.
+GigaAM Multilingual (600M, int8 ONNX) covers Central Asian languages that the other models handle poorly (Whisper large v3 scores 58–110% WER on Kazakh, Kyrgyz and Uzbek). It uses a character-wise CTC head, so unlike GigaAM v3 its output has no punctuation or capitalization.
 
 | Model | Size | RAM | Languages | Accuracy |
 |---|---|---|---|---|
@@ -177,39 +134,32 @@ Meta's Omnilingual ASR (1B CTC, fp32 ONNX). Covers 1600+ languages, making it th
 
 ### Diarization & VAD
 
-In addition to transcription models, AutoSubs downloads a speaker diarization model (~40 MB, user-selectable from the Model Manager) and a Silero VAD model (auto-downloaded for voice activity detection during transcription). An optional MMS forced-alignment model (~320 MB, CC BY-NC 4.0) can also be downloaded for word-level timestamps — see [Model licensing](#model-licensing).
+In addition to transcription models, CaptionCentre downloads a speaker diarization model (~40 MB, selectable in the Model Manager) and a Silero VAD model (downloaded automatically for voice activity detection during transcription). An optional MMS forced-alignment model (~320 MB, CC BY-NC 4.0) can also be downloaded for word-level timestamps; see [Model licensing](#model-licensing).
 
 ---
 
-## Integrations
+## Documentation
 
-AutoSubs can run as a standalone subtitle generator or connect directly to DaVinci Resolve.
-
-Select a Preset Style |  Or create your own
-:-------------------------:|:-------------------------:
-<img width="800" alt="Transcription Page" src="https://github.com/user-attachments/assets/f5338833-cdbb-4aae-9480-0aa8cbffda60"> | <img width="500" alt="Advanced Settings" src="https://github.com/user-attachments/assets/9d2680ce-e80a-408f-a36f-54387a16f53c">
-
----
-
-## Contributing
-
-PRs are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for how to get started, including the dev setup and a full codebase walkthrough via **[AutoSubs DeepWiki](https://deepwiki.com/tmoroney/auto-subs)**.
-
-For detailed information about the DaVinci Resolve integration architecture, Lua server, Fusion macro system, and development workflow, see [Resolve-Integration/README.md](Resolve-Integration/README.md).
+- **[CLI Guide](CLI.md)** - Command-line interface reference
+- **[Contributing Guide](CONTRIBUTING.md)** - Development setup and contribution workflow
+- **[App README](AutoSubs-App/README.md)** - Technical architecture and code organization
+- **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
 
 ---
 
 ## Model licensing
 
-AutoSubs code is MIT-licensed. The optional MMS forced-alignment weights are downloaded separately and licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) for noncommercial use. Users are responsible for ensuring their use complies with the model license.
+CaptionCentre code is MIT-licensed. The optional MMS forced-alignment weights are downloaded separately and licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) for noncommercial use. Users are responsible for ensuring their use complies with the model licence.
 
 The forced-aligner weights originate from Meta's MMS model, with forced-alignment conversion work by MahmoudAshraf and ONNX/INT8 conversion by [onnx-community](https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX). Conversion and quantization changes were made by those respective projects; no endorsement is implied.
 
 While MMS supports over a thousand languages, word-level alignment relies on romanizing the transcript with [uroman](https://github.com/o24s/uroman-rs). uroman covers the major world scripts (Latin, Cyrillic, Arabic, CJK, most Indic scripts, etc.), but very low-resource minority languages whose scripts are not included in its data may produce degraded or missing word timestamps.
 
-## Acknowledgments
+## Credits
 
-AutoSubs is built on top of excellent open-source projects:
+Based on [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney (MIT licence). See [LICENSE](LICENSE).
+
+CaptionCentre is also built on these open-source projects:
 
 - [whisper-rs](https://codeberg.org/tazz4843/whisper-rs) - Rust bindings for Whisper C++ library
 - [transcribe-rs](https://github.com/cjpais/transcribe-rs) - ONNX Runtime transcription with Moonshine and Parakeet models

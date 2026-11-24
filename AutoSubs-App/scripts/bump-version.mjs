@@ -49,7 +49,7 @@ function resolveVersion(arg) {
   }
 
   console.error(`❌ Invalid argument: "${arg}"`);
-  console.error(`   Use one of: patch, minor, major, or an explicit version like 3.7.0`);
+  console.error(`   Use one of: patch, minor, major, or an explicit version like 1.2.0`);
   process.exit(1);
 }
 
@@ -109,11 +109,12 @@ function updateCargoLockVersion(filePath, version) {
   }
 
   const content = fs.readFileSync(filePath, 'utf-8');
-  const pattern = /(\[\[package\]\]\nname\s*=\s*"autosubs"\n)version\s*=\s*"[\d.]+"/;
+  // \r?\n: the lock file is checked out with CRLF line endings on Windows.
+  const pattern = /(\[\[package\]\]\r?\nname\s*=\s*"captioncentre"\r?\n)version\s*=\s*"[\d.]+"/;
   const newContent = content.replace(pattern, `$1version = "${version}"`);
 
   if (content === newContent) {
-    console.log(`⚠️  No changes needed for Cargo.lock (already at ${version} or autosubs entry not found)`);
+    console.log(`⚠️  No changes needed for Cargo.lock (already at ${version} or captioncentre entry not found)`);
     return false;
   }
 
@@ -175,9 +176,9 @@ function verifyFiles(version) {
   const cargoLockPath = path.join(rootDir, 'src-tauri', 'Cargo.lock');
   if (fs.existsSync(cargoLockPath)) {
     const cargoLock = fs.readFileSync(cargoLockPath, 'utf-8');
-    const lockPattern = new RegExp(`\\[\\[package\\]\\]\\nname\\s*=\\s*"autosubs"\\nversion\\s*=\\s*"${version}"`);
+    const lockPattern = new RegExp(`\\[\\[package\\]\\]\\r?\\nname\\s*=\\s*"captioncentre"\\r?\\nversion\\s*=\\s*"${version}"`);
     if (!lockPattern.test(cargoLock)) {
-      console.error(`❌ Verification failed: ${path.relative(rootDir, cargoLockPath)} autosubs entry does not have version ${version}`);
+      console.error(`❌ Verification failed: ${path.relative(rootDir, cargoLockPath)} captioncentre entry does not have version ${version}`);
       ok = false;
     }
   }
@@ -201,7 +202,7 @@ function main() {
     console.log('  npm run bump-version patch        # Bump patch version');
     console.log('  npm run bump-version minor        # Bump minor version');
     console.log('  npm run bump-version major        # Bump major version');
-    console.log('  npm run bump-version 3.7.0        # Set exact version');
+    console.log('  npm run bump-version 1.2.0        # Set exact version');
     process.exit(0);
   }
 

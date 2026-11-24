@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "Paramètres",
-    "description": "Configurez vos préférences et options AutoSubs.",
+    "description": "Configurez vos préférences et options CaptionCentre.",
     "gpu": {
       "title": "Accélération GPU",
       "description": "Utiliser le GPU pour une transcription plus rapide"
@@ -498,7 +498,7 @@
     }
   },
   "gettingStarted": {
-    "title": "Bienvenue dans AutoSubs",
+    "title": "Bienvenue dans CaptionCentre",
     "description": "Sélectionnez la langue que vous parlez. Elle sera utilisée pour l'interface (si disponible) et la transcription.",
     "selectLanguage": "Sélectionner la langue",
     "searchLanguage": "Rechercher des langues...",
@@ -507,7 +507,7 @@
       "openResolve": "Ouvrez DaVinci Resolve et allez à :",
       "workspace": "Workspace (menu du haut)",
       "scripts": "Scripts",
-      "autosubs": "AutoSubs"
+      "captioncentre": "CaptionCentre"
     },
     "continue": "Commencer"
   },
@@ -531,7 +531,7 @@
         "connected": "Connecté",
         "canGetAudio": "Vous pouvez récupérer l’audio depuis la timeline et y réenvoier des sous-titres.",
         "cantConnect": "Impossible de se connecter à la timeline",
-        "openResolve": "Ouvrez Resolve et lancez Workspace → Scripts → AutoSubs."
+        "openResolve": "Dans Resolve, lancez Workspace → Scripts → CaptionCentre."
       }
     },
     "standalone": {
@@ -569,8 +569,8 @@
       "loading": "Chargement des modèles...",
       "noTemplates": "Aucun modèle trouvé.",
       "label": "Style de sous-titres",
-      "autosubs": {
-        "name": "Sous-titres AutoSubs",
+      "captioncentre": {
+        "name": "Sous-titres CaptionCentre",
         "description": "Animation mot à mot avec des contrôles simples.",
         "unavailable": "Absent du chutier de ce projet."
       },
@@ -599,7 +599,7 @@
       "applyAll": "Actualiser les styles",
       "updating": "Mise à jour des styles...",
       "success": "{{count}} clips de sous-titres actualisés",
-      "noMatches": "Aucun clip AutoSubs correspondant",
+      "noMatches": "Aucun clip CaptionCentre correspondant",
       "partial": "{{updated}} actualisés, {{failed}} en échec",
       "failed": "Impossible d’actualiser les styles"
     },
