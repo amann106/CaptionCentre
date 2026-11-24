@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "Настройки",
-    "description": "Настройте параметры и предпочтения AutoSubs.",
+    "description": "Настройте параметры и предпочтения CaptionCentre.",
     "gpu": {
       "title": "Ускорение на GPU",
       "description": "Использовать видеокарту для ускорения транскрибации"
@@ -508,7 +508,7 @@
     }
   },
   "gettingStarted": {
-    "title": "Добро пожаловать в AutoSubs",
+    "title": "Добро пожаловать в CaptionCentre",
     "description": "Выберите язык, на котором вы говорите. Он будет использован для интерфейса (если доступен) и транскрибации.",
     "selectLanguage": "Выберите язык",
     "searchLanguage": "Поиск языков...",
@@ -517,7 +517,7 @@
       "openResolve": "Откройте DaVinci Resolve и перейдите в:",
       "workspace": "Workspace (верхнее меню)",
       "scripts": "Scripts",
-      "autosubs": "AutoSubs"
+      "captioncentre": "CaptionCentre"
     },
     "continue": "Начать"
   },
@@ -541,7 +541,7 @@
         "connected": "Подключено",
         "canGetAudio": "Можно добавлять субтитры.",
         "cantConnect": "Не удаётся подключиться к таймлайну",
-        "openResolve": "Откройте Resolve и запустите Workspace → Scripts → AutoSubs."
+        "openResolve": "В Resolve запустите Workspace → Scripts → CaptionCentre."
       }
     },
     "standalone": {
@@ -579,8 +579,8 @@
       "loading": "Загрузка шаблонов...",
       "noTemplates": "Шаблоны не найдены.",
       "label": "Стиль субтитров",
-      "autosubs": {
-        "name": "Субтитры AutoSubs",
+      "captioncentre": {
+        "name": "Субтитры CaptionCentre",
         "description": "Анимация по словам с простыми настройками стиля.",
         "unavailable": "Нет в медиапуле этого проекта."
       },
@@ -609,7 +609,7 @@
       "applyAll": "Обновить стили таймлайна",
       "updating": "Обновление стилей...",
       "success": "Обновлено клипов: {{count}}",
-      "noMatches": "Подходящие клипы AutoSubs не найдены",
+      "noMatches": "Подходящие клипы CaptionCentre не найдены",
       "partial": "Обновлено: {{updated}}, ошибок: {{failed}}",
       "failed": "Не удалось обновить стили таймлайна"
     },

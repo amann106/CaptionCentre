@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "Einstellungen",
-    "description": "Konfiguriere deine AutoSubs-Einstellungen und Optionen.",
+    "description": "Konfiguriere deine CaptionCentre-Einstellungen und Optionen.",
     "gpu": {
       "title": "GPU-Beschleunigung",
       "description": "GPU für schnellere Transkription verwenden"
@@ -498,7 +498,7 @@
     }
   },
   "gettingStarted": {
-    "title": "Willkommen bei AutoSubs",
+    "title": "Willkommen bei CaptionCentre",
     "description": "Wähle deine Sprache. Sie wird für die Oberfläche (falls verfügbar) und die Transkription verwendet.",
     "selectLanguage": "Sprache auswählen",
     "searchLanguage": "Sprachen suchen...",
@@ -507,7 +507,7 @@
       "openResolve": "Öffne DaVinci Resolve und gehe zu:",
       "workspace": "Workspace (oberes Menü)",
       "scripts": "Scripts",
-      "autosubs": "AutoSubs"
+      "captioncentre": "CaptionCentre"
     },
     "continue": "Los geht's"
   },
@@ -531,7 +531,7 @@
         "connected": "Verbunden",
         "canGetAudio": "Du kannst Audio aus der Timeline holen und Untertitel wieder hinzufügen.",
         "cantConnect": "Keine Verbindung zur Timeline möglich",
-        "openResolve": "Resolve öffnen, dann Workspace → Scripts → AutoSubs starten."
+        "openResolve": "In Resolve Workspace → Scripts → CaptionCentre starten."
       }
     },
     "standalone": {
@@ -569,8 +569,8 @@
       "loading": "Vorlagen werden geladen...",
       "noTemplates": "Keine Vorlagen gefunden.",
       "label": "Untertitel-Stil",
-      "autosubs": {
-        "name": "AutoSubs Untertitel",
+      "captioncentre": {
+        "name": "CaptionCentre Untertitel",
         "description": "Wort für Wort animiert, mit einfachen Styling-Reglern.",
         "unavailable": "Nicht im Medienpool dieses Projekts."
       },
@@ -599,7 +599,7 @@
       "applyAll": "Timeline-Stile ändern",
       "updating": "Stile werden aktualisiert...",
       "success": "{{count}} Untertitelclips aktualisiert",
-      "noMatches": "Keine passenden AutoSubs-Clips gefunden",
+      "noMatches": "Keine passenden CaptionCentre-Clips gefunden",
       "partial": "{{updated}} aktualisiert, {{failed}} fehlgeschlagen",
       "failed": "Timeline-Stile konnten nicht geändert werden"
     },

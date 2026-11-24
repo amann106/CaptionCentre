@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "设置",
-    "description": "配置您的 AutoSubs 偏好和选项。",
+    "description": "配置您的 CaptionCentre 偏好和选项。",
     "gpu": {
       "title": "GPU 加速",
       "description": "利用 GPU 进行更快的转录"
@@ -32,7 +32,7 @@
     },
     "openFromResolve": {
       "title": "从 Resolve 打开",
-      "description": "在 Resolve 的脚本菜单中点击 AutoSubs 即可打开应用"
+      "description": "在 Resolve 的脚本菜单中点击 CaptionCentre 即可打开应用"
     },
     "openLogsFolder": "打开日志文件夹",
     "reset": {
@@ -498,7 +498,7 @@
     }
   },
   "gettingStarted": {
-    "title": "欢迎使用 AutoSubs",
+    "title": "欢迎使用 CaptionCentre",
     "description": "选择您使用的语言。它将用作界面语言（如有）和转录语言。",
     "selectLanguage": "选择语言",
     "searchLanguage": "搜索语言...",
@@ -507,7 +507,7 @@
       "openResolve": "打开 DaVinci Resolve 并前往：",
       "workspace": "Workspace（顶部菜单）",
       "scripts": "Scripts",
-      "autosubs": "AutoSubs"
+      "captioncentre": "CaptionCentre"
     },
     "continue": "开始使用"
   },
@@ -531,7 +531,7 @@
         "connected": "已连接",
         "canGetAudio": "您可以从时间线获取音频，并将字幕发送回时间线。",
         "cantConnect": "无法连接到时间线",
-        "openResolve": "在 Resolve 中运行 Workspace → Scripts → AutoSubs。"
+        "openResolve": "在 Resolve 中运行 Workspace → Scripts → CaptionCentre。"
       }
     },
     "standalone": {
@@ -569,8 +569,8 @@
       "loading": "正在加载模板...",
       "noTemplates": "未找到模板。",
       "label": "字幕样式",
-      "autosubs": {
-        "name": "AutoSubs 字幕",
+      "captioncentre": {
+        "name": "CaptionCentre 字幕",
         "description": "逐字动画，带简单易用的样式控件。",
         "unavailable": "此项目的媒体池中没有该模板。"
       },
@@ -599,7 +599,7 @@
       "applyAll": "更新时间线样式",
       "updating": "正在更新样式...",
       "success": "已更新 {{count}} 个字幕片段",
-      "noMatches": "未找到匹配的 AutoSubs 片段",
+      "noMatches": "未找到匹配的 CaptionCentre 片段",
       "partial": "已更新 {{updated}} 个，失败 {{failed}} 个",
       "failed": "无法更新时间线样式"
     },

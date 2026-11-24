@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "Settings",
-    "description": "Configure your AutoSubs preferences and options.",
+    "description": "Configure your CaptionCentre preferences and options.",
     "gpu": {
       "title": "GPU Acceleration",
       "description": "Utilise GPU for faster transcription"
@@ -32,7 +32,7 @@
     },
     "openFromResolve": {
       "title": "Open from Resolve",
-      "description": "Clicking AutoSubs in Resolve's Scripts menu opens the app"
+      "description": "CaptionCentre in Resolve's Scripts menu opens the app"
     },
     "openLogsFolder": "Open Logs Folder",
     "reset": {
@@ -518,7 +518,7 @@
     }
   },
   "gettingStarted": {
-    "title": "Welcome to AutoSubs",
+    "title": "Welcome to CaptionCentre",
     "description": "Select the language you speak. It will be used for the interface (if available) and transcription.",
     "selectLanguage": "Select language",
     "searchLanguage": "Search languages...",
@@ -527,7 +527,7 @@
       "openResolve": "Open DaVinci Resolve and go to:",
       "workspace": "Workspace (top menu)",
       "scripts": "Scripts",
-      "autosubs": "AutoSubs"
+      "captioncentre": "CaptionCentre"
     },
     "continue": "Get Started"
   },
@@ -551,7 +551,7 @@
         "connected": "Connected",
         "canGetAudio": "Ready to add subtitles.",
         "cantConnect": "Can't connect to timeline",
-        "openResolve": "Open Resolve, then run Workspace → Scripts → AutoSubs."
+        "openResolve": "Open Resolve, then run Workspace → Scripts → CaptionCentre."
       }
     },
     "standalone": {
@@ -589,8 +589,8 @@
       "loading": "Loading templates...",
       "noTemplates": "No templates found.",
       "label": "Caption style",
-      "autosubs": {
-        "name": "AutoSubs Captions",
+      "captioncentre": {
+        "name": "CaptionCentre Captions",
         "description": "Word by word animation with simple styling controls.",
         "unavailable": "Not found in this project's media pool."
       },
@@ -619,7 +619,7 @@
       "applyAll": "Update timeline styles",
       "updating": "Updating styles...",
       "success": "Updated {{count}} caption clips",
-      "noMatches": "No matching AutoSubs clips found",
+      "noMatches": "No matching CaptionCentre clips found",
       "partial": "Updated {{updated}} clips, {{failed}} failed",
       "failed": "Couldn't update timeline styles"
     },
