@@ -646,7 +646,7 @@
 						tool:SetData("WordTiming", wordTiming)
 
 						-- Clear existing markers
-						while item:DeleteMarkerByCustomData("CaptionCentre") do end
+						for _ = 1, 10000 do if not item:DeleteMarkerByCustomData("CaptionCentre") then break end end
 
 						print("[CaptionCentre] Generating markers for " .. #wordTiming .. " words.")
 
@@ -760,7 +760,7 @@
 						loadstring(tool:GetData("ApplyWordTiming"))()(comp, tool, wordTiming)
 
 						-- Clean up markers
-						while item:DeleteMarkerByCustomData("CaptionCentre") do end
+						for _ = 1, 10000 do if not item:DeleteMarkerByCustomData("CaptionCentre") then break end end
 					end
 				]],
 				GetTimelineItem = [[

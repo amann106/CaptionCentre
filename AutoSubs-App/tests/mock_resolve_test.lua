@@ -231,10 +231,10 @@ resolve = {
 fusion = { SetPrefs = function() end, GetPrefs = function() return nil end, SavePrefs = function() end }
 bmd = { wait = function() end, fileexists = function() return false end }
 
-AUTOSUBS_SEP = "/"
-AUTOSUBS_MAILBOX = "/tmp/luatest/mailbox"
+CC_SEP = "/"
+CC_MAILBOX = "/tmp/luatest/mailbox"
 
-function AutoSubs_require(name)
+function CaptionCentre_require(name)
     local chunk = assert(loadfile(MODULES .. "/" .. name .. ".lua"))
     return chunk()
 end
@@ -1241,7 +1241,7 @@ end
 -- N1: the names the server looks for match the shipped macro, and none of
 -- them is the official AutoSubs app's.
 do
-    local caption_style = AutoSubs_require("caption_style")
+    local caption_style = CaptionCentre_require("caption_style")
     local macro_file = assert(io.open("../Resolve-Integration/autosubs-macro.setting", "r"))
     local macro_source = macro_file:read("*a")
     macro_file:close()

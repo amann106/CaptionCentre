@@ -4,12 +4,12 @@
 --
 -- Resolve 21.1 sandboxes the Lua state that runs Workspace > Scripts scripts:
 -- io, ffi, package, require, os.execute and bmd.readdir are all nil here.
--- Modules are loaded via AutoSubs_require (see bootstrap.lua) and the bridge
+-- Modules are loaded via CaptionCentre_require (see bootstrap.lua) and the bridge
 -- to the desktop app is a file mailbox (request.lua read via loadfile;
 -- responses written to Fusion.prefs via SetPrefs/SavePrefs).
 
 -- Shared access to the Resolve / Fusion scripting environment (see resolve_env.lua).
-local resolve_env = AutoSubs_require("resolve_env")
+local resolve_env = CaptionCentre_require("resolve_env")
 
 -- resolve is provided implicitly by the Resolve environment - no need to call Resolve() unless running in terminal
 local resolve = resolve_env.get_resolve()
@@ -18,10 +18,10 @@ local fusion = resolve_env.get_fusion()
 local DEV_MODE = false
 
 -- App version reported by the GetVersion endpoint; used to detect stale servers.
-local VERSION = AutoSubs_require("version")
+local VERSION = CaptionCentre_require("version")
 
 local function join_path(dir, filename)
-    local sep = AUTOSUBS_SEP or "/"
+    local sep = CC_SEP or "/"
     -- Remove trailing separator from dir, if any
     if dir:sub(-1) == sep then
         return dir .. filename
@@ -50,11 +50,11 @@ local projectManager = resolve:GetProjectManager()
 local project = projectManager:GetCurrentProject()
 local mediaPool = project:GetMediaPool()
 
-local CAPTION_TEMPLATE_VERSION = AutoSubs_require("caption_template_version")
-local caption_style = AutoSubs_require("caption_style")
+local CAPTION_TEMPLATE_VERSION = CaptionCentre_require("caption_template_version")
+local caption_style = CaptionCentre_require("caption_style")
 local ANIMATED_CAPTION_DISPLAY_NAME = caption_style.DISPLAY_NAME
 local ANIMATED_CAPTION = caption_style.versioned_name(CAPTION_TEMPLATE_VERSION)
-local AUTOSUBS_BIN = caption_style.BIN_NAME
+local CC_BIN = caption_style.BIN_NAME
 local MEDIA_POOL_UNAVAILABLE = "Resolve media pool is not available"
 -- Every render job we queue is named with this prefix, and leftover jobs are
 -- only ever cleaned up by it, so it must stay unique to this app.
@@ -412,7 +412,7 @@ local function import_default_template(rootFolder)
 
     -- The bin our template is moved into, looked up before the import adds a
     -- second one of the same name.
-    local targetBin = get_root_subfolder(rootFolder, AUTOSUBS_BIN)
+    local targetBin = get_root_subfolder(rootFolder, CC_BIN)
     local beforeIds = subfolder_ids(rootFolder)
 
     print("Default template not found. Importing default template...")
@@ -471,7 +471,7 @@ local function import_default_template(rootFolder)
     end)
     if not moved or not moveResult then
         -- The template is in the pool and usable from the imported bin.
-        print("Failed to move imported caption template into the '" .. AUTOSUBS_BIN .. "' media pool folder")
+        print("Failed to move imported caption template into the '" .. CC_BIN .. "' media pool folder")
         return template
     end
 
@@ -3360,13 +3360,13 @@ local function reload_from_installed_bundle()
         print("[CaptionCentre Server] Reload: the new module bundle is invalid")
         return false
     end
-    local previous_bundle, previous_loaded = CaptionCentre_bundle, AutoSubs_loaded
+    local previous_bundle, previous_loaded = CaptionCentre_bundle, CaptionCentre_loaded
     CaptionCentre_bundle = bundle
-    AutoSubs_loaded = {}
-    local load_ok, new_core = pcall(AutoSubs_require, "autosubs_core")
+    CaptionCentre_loaded = {}
+    local load_ok, new_core = pcall(CaptionCentre_require, "autosubs_core")
     if not load_ok or type(new_core) ~= "table" or type(new_core.Init) ~= "function" then
         print("[CaptionCentre Server] Reload: the new core failed to load: " .. tostring(new_core))
-        CaptionCentre_bundle, AutoSubs_loaded = previous_bundle, previous_loaded
+        CaptionCentre_bundle, CaptionCentre_loaded = previous_bundle, previous_loaded
         return false
     end
     print("[CaptionCentre Server] Reloaded with the newly installed modules.")
@@ -3387,7 +3387,7 @@ function StartServer()
     -- changes from the value it saw at startup, so a Stop aimed at a previous
     -- loop never kills a fresh one. Request claims name this incarnation so a
     -- duplicate can't re-run them. The last handled request id lives in the
-    -- AUTOSUBS_LAST_REQUEST_ID global so it survives reloads.
+    -- CC_LAST_REQUEST_ID global so it survives reloads.
     local stop_snapshot = ""
     local last_probe = ""
     if fusion then
@@ -3400,7 +3400,7 @@ function StartServer()
             last_probe = p
         end
     end
-    local instance_id = rawget(_G, "AUTOSUBS_OWNER") or tostring({})
+    local instance_id = rawget(_G, "CC_OWNER") or tostring({})
     local pref_tick = 0
 
     -- If a launch claimed the bridge while we were offline (e.g. during a
@@ -3438,8 +3438,8 @@ function StartServer()
 
         if not quitServer and bmd.fileexists(REQUEST_FILE) then
             local req = read_request(REQUEST_FILE)
-            if req and req.id ~= AUTOSUBS_LAST_REQUEST_ID then
-                AUTOSUBS_LAST_REQUEST_ID = req.id
+            if req and req.id ~= CC_LAST_REQUEST_ID then
+                CC_LAST_REQUEST_ID = req.id
                 -- Request ids are unix_millis * 1000 + counter. A request
                 -- older than 120 s is a leftover (e.g. an Exit from a previous
                 -- app run): mark it handled without acking or responding.
@@ -3498,13 +3498,13 @@ local AutoSubs = {
         DEV_MODE = dev_mode
         main_app = executable_path
         resources_path = resources_folder
-        REQUEST_FILE = join_path(AUTOSUBS_MAILBOX, "request.txt")
-        ACK_FILE = join_path(AUTOSUBS_MAILBOX, "ack.txt")
-        RESPONSE_FILE = join_path(AUTOSUBS_MAILBOX, "response.txt")
+        REQUEST_FILE = join_path(CC_MAILBOX, "request.txt")
+        ACK_FILE = join_path(CC_MAILBOX, "ack.txt")
+        RESPONSE_FILE = join_path(CC_MAILBOX, "response.txt")
 
-        json = AutoSubs_require("dkjson")
-        timecode = AutoSubs_require("timecode")
-        font_fallback = AutoSubs_require("font_fallback")
+        json = CaptionCentre_require("dkjson")
+        timecode = CaptionCentre_require("timecode")
+        font_fallback = CaptionCentre_require("font_fallback")
         return StartServer()
     end
 }

@@ -18,8 +18,8 @@ local caption_style = {}
 --- official AutoSubs macro ("AutoSubs") so neither app touches the other's
 --- captions; it must match the MacroOperator name in
 --- Resolve-Integration/autosubs-macro.setting.
-local AUTOSUBS_TOOL = "CaptionCentre"
-caption_style.TOOL_NAME = AUTOSUBS_TOOL
+local CC_TOOL = "CaptionCentre"
+caption_style.TOOL_NAME = CC_TOOL
 
 --- What the bundled caption template is called in the media pool and in the UI.
 --- The clip itself is versioned ("CaptionCentre Caption cc-2026-11-24") so an
@@ -83,7 +83,7 @@ function caption_style.kind_of(comp, templateName)
     if not caption_style.is_autosubs_template(templateName) then
         return "textplus"
     end
-    if comp and comp:FindTool(AUTOSUBS_TOOL) then
+    if comp and comp:FindTool(CC_TOOL) then
         return "autosubs"
     end
     return "textplus"
@@ -202,7 +202,7 @@ function caption_style.apply(comp, opts)
         return tool, kind
     end
 
-    local tool = comp:FindTool(AUTOSUBS_TOOL)
+    local tool = comp:FindTool(CC_TOOL)
     local template = comp:FindTool("Template") or comp:FindToolByID("TextPlus")
 
     if opts.text ~= nil then

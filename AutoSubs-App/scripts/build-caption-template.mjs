@@ -71,7 +71,7 @@ function captionStyleNames() {
     return match[1];
   };
   return {
-    toolName: pick(/^local AUTOSUBS_TOOL = "([^"]+)"/m, 'the macro tool name (AUTOSUBS_TOOL)'),
+    toolName: pick(/^local CC_TOOL = "([^"]+)"/m, 'the macro tool name (CC_TOOL)'),
     displayName: pick(/^caption_style\.DISPLAY_NAME = "([^"]+)"/m, 'caption_style.DISPLAY_NAME'),
     binName: pick(/^caption_style\.BIN_NAME = "([^"]+)"/m, 'caption_style.BIN_NAME'),
   };

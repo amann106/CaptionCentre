@@ -5,11 +5,10 @@
 -- state that runs Workspace > Scripts scripts. This file provides everything
 -- the modules need without them:
 --   * platform detection (no ffi)
---   * a `require` replacement (AutoSubs_require) that compiles modules from
+--   * a `require` replacement (CaptionCentre_require) that compiles modules from
 --     the bundle embedded in the launcher, with load()
 --   * line-based file I/O on fusion:OpenFile (CaptionCentre_io), used by the
 --     mailbox bridge and the "Open from Resolve" request
---   * a base64 encoder kept for modules that still use it
 --
 -- The chunk returns the boot function; the launcher runs it as:
 --   local boot = load(module_bundle.bootstrap, "=CaptionCentre/bootstrap")()
@@ -114,27 +113,6 @@ local function new_io(fu)
     return io_api
 end
 
--- Standard-alphabet base64 with '=' padding, pure Lua (no bit ops needed).
-local B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local function base64_encode(data)
-    return ((data:gsub(".", function(x)
-        local r, b = "", x:byte()
-        for i = 8, 1, -1 do
-            r = r .. (b % 2 ^ i - b % 2 ^ (i - 1) >= 1 and "1" or "0")
-        end
-        return r
-    end) .. "0000"):gsub("%d%d%d?%d?%d?%d?", function(x)
-        if #x < 6 then
-            return ""
-        end
-        local c = 0
-        for i = 1, 6 do
-            c = c + (x:sub(i, i) == "1" and 2 ^ (6 - i) or 0)
-        end
-        return B64_CHARS:sub(c + 1, c + 1)
-    end) .. ({ "", "==", "=" })[#data % 3 + 1])
-end
-
 -- Resident-bridge handshake. Each Scripts-menu run launches a bridge loop, and
 -- a loop from an earlier run may still be alive; these in-memory prefs keys
 -- (GetPrefs/SetPrefs still exist — only saving prefs to disk was removed)
@@ -179,23 +157,22 @@ local function claim_bridge(fu)
     bmd.wait(0.3)
     local ok, owner = pcall(fu.GetPrefs, fu, PREFS .. "Owner")
     if ok and owner == token then
-        _G.AUTOSUBS_OWNER = token
+        _G.CC_OWNER = token
         return true
     end
     return false
 end
 
 local function join(dir, name)
-    return dir .. _G.AUTOSUBS_SEP .. name
+    return dir .. _G.CC_SEP .. name
 end
 
 local function boot(bundle, resources_folder, app_executable, dev_mode, opts)
     opts = opts or {}
     local platform = detect_platform()
-    _G.AUTOSUBS_PLATFORM = platform
-    _G.AUTOSUBS_SEP = (platform == "Windows") and "\\" or "/"
-    _G.AUTOSUBS_MAILBOX = opts.mailbox_dir or fallback_mailbox_dir(platform)
-    _G.AutoSubs_base64 = base64_encode
+    _G.CC_PLATFORM = platform
+    _G.CC_SEP = (platform == "Windows") and "\\" or "/"
+    _G.CC_MAILBOX = opts.mailbox_dir or fallback_mailbox_dir(platform)
 
     local fu = fusion_object()
     if not fu or type(fu.OpenFile) ~= "function" then
@@ -205,12 +182,12 @@ local function boot(bundle, resources_folder, app_executable, dev_mode, opts)
     _G.CaptionCentre_io = new_io(fu)
 
     -- Module loader mirroring `require`: compiles modules from the bundle the
-    -- launcher carries, caches results in AutoSubs_loaded (`true` for modules
+    -- launcher carries, caches results in CaptionCentre_loaded (`true` for modules
     -- that return nothing). The bundle is global so ReloadServer can swap it.
     _G.CaptionCentre_bundle = bundle
-    _G.AutoSubs_loaded = {}
-    function _G.AutoSubs_require(name)
-        local loaded = _G.AutoSubs_loaded
+    _G.CaptionCentre_loaded = {}
+    function _G.CaptionCentre_require(name)
+        local loaded = _G.CaptionCentre_loaded
         if loaded[name] ~= nil then
             return loaded[name]
         end
@@ -238,7 +215,7 @@ local function boot(bundle, resources_folder, app_executable, dev_mode, opts)
         local unique = tostring({}):gsub("^table: ", "")
         local request = "CCLAUNCH 1 " .. tostring(os.time()) .. " " .. unique
         local ok, err = _G.CaptionCentre_io.write_lines(
-            join(_G.AUTOSUBS_MAILBOX, "launch-request.txt"), { request, "CCEND" })
+            join(_G.CC_MAILBOX, "launch-request.txt"), { request, "CCEND" })
         if not ok then
             print("[CaptionCentre] Could not ask the app to open: " .. tostring(err))
         end
@@ -268,8 +245,8 @@ local function boot(bundle, resources_folder, app_executable, dev_mode, opts)
         end
     end
 
-    print("[CaptionCentre] Bridge starting (mailbox: " .. tostring(_G.AUTOSUBS_MAILBOX) .. ")")
-    local core = _G.AutoSubs_require("autosubs_core")
+    print("[CaptionCentre] Bridge starting (mailbox: " .. tostring(_G.CC_MAILBOX) .. ")")
+    local core = _G.CaptionCentre_require("autosubs_core")
     core:Init(app_executable, resources_folder, dev_mode)
 end
 
