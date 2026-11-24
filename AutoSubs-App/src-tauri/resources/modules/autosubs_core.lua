@@ -56,6 +56,9 @@ local ANIMATED_CAPTION_DISPLAY_NAME = caption_style.DISPLAY_NAME
 local ANIMATED_CAPTION = caption_style.versioned_name(CAPTION_TEMPLATE_VERSION)
 local AUTOSUBS_BIN = caption_style.BIN_NAME
 local MEDIA_POOL_UNAVAILABLE = "Resolve media pool is not available"
+-- Every render job we queue is named with this prefix, and leftover jobs are
+-- only ever cleaned up by it, so it must stay unique to this app.
+local EXPORT_JOB_PREFIX = "autosubs-exported-audio-"
 local defaultTemplateImportAttempted = false
 local lastProjectId = project:GetUniqueId()
 -- Result of the last full media pool template scan (see get_templates):
@@ -124,6 +127,38 @@ end
 -- Convert seconds to frames based on the timeline frame rate
 local function to_frames(seconds, frameRate)
     return seconds * frameRate
+end
+
+-- One timeline setting. Timeline.GetSetting(name) is a deprecated calling
+-- convention in the 21.2 scripting README ("Use GetSettings() instead, which
+-- returns a dict of all settings, and index into the result"), so read the
+-- dict; GetSetting is only a fallback for builds without GetSettings.
+local function timeline_setting(timeline, key)
+    if timeline == nil then return nil end
+    local okFn, getSettings = pcall(function() return timeline.GetSettings end)
+    if okFn and type(getSettings) == "function" then
+        local ok, settings = pcall(getSettings, timeline)
+        if ok and type(settings) == "table" and settings[key] ~= nil then
+            return settings[key]
+        end
+    end
+    local okOld, getSetting = pcall(function() return timeline.GetSetting end)
+    if okOld and type(getSetting) == "function" then
+        local ok, value = pcall(getSetting, timeline, key)
+        if ok then return value end
+    end
+    return nil
+end
+
+-- Resolve reports a clip's or timeline's end as the frame *after* its last
+-- one (TimelineItem:GetEnd() = GetStart() + GetDuration(), and likewise
+-- Timeline:GetEndFrame()), while render MarkIn/MarkOut and GetMarkInOut()
+-- are inclusive frames. Everything in the export path works on inclusive
+-- [first, last] ranges and converts with this helper. Issue #1061: passing an
+-- exclusive end as MarkOut put the render range one frame past the timeline,
+-- and the job never rendered.
+local function last_frame_of(exclusiveEnd)
+    return exclusiveEnd - 1
 end
 
 -- input of time in seconds
@@ -574,17 +609,112 @@ local function cleanup_render_job()
         -- No preset snapshot to reload, and the API can't read render settings
         -- back — the best possible restore is resetting the export flags and
         -- frame range we pushed to conventional defaults rather than leaving
-        -- the user on audio-only settings.
+        -- the user on audio-only settings. Keys per RenderSettings in the
+        -- 21.2 scripting reference.
         pcall(function()
             project:SetRenderSettings({
                 ExportVideo = true,
                 ExportAudio = true,
-                IsExportVideo = true,
-                IsExportAudio = true,
                 SelectAllFrames = true
             })
         end)
     end
+    -- A render preset may or may not carry the render mode, so put it back
+    -- either way (SetCurrentRenderMode: 0 individual clips, 1 single clip).
+    if snap.presetName ~= nil and snap.renderMode ~= nil then
+        pcall(function() project:SetCurrentRenderMode(snap.renderMode) end)
+    end
+end
+
+-- AddRenderJob() hands back "" (or nothing) when Resolve could not queue the
+-- job, e.g. for a mark range outside the timeline. Treat that as no job.
+local function valid_job_id(jobId)
+    return type(jobId) == "string" and jobId ~= ""
+end
+
+-- StartRendering takes a list of job ids (Project.StartRendering(jobIds) in
+-- the 21.2 reference); the old bare-id form is listed as unsupported.
+local function start_render_job(jobId)
+    return project:StartRendering({ jobId })
+end
+
+-- SetRenderSettings returns False when Resolve refused the dict. Returns
+-- ok, error text (when the call itself raised).
+local function apply_render_settings(settings)
+    local ok, result = pcall(function() return project:SetRenderSettings(settings) end)
+    if not ok then
+        return false, tostring(result)
+    end
+    return result ~= false, nil
+end
+
+-- Configure WAV / linear PCM output without the 'Audio Only' preset. The
+-- names come from Resolve itself (Project.GetAudioRenderFormats: format ->
+-- file extension; GetAudioRenderCodecs(extension): description -> codec
+-- name), so nothing depends on a hard-coded string that a Resolve build may
+-- not have. RenderSettings.AudioFormat ("e.g. 'mp3', only if ExportVideo is
+-- False") is tried with the extension first, then with the format name. The
+-- older SetCurrentRenderFormatAndCodec('wav', 'LinearPCM') stays as the last
+-- resort for builds without the audio render calls.
+local function configure_wav_output()
+    local formats = call_api(project, "GetAudioRenderFormats")
+    local wavFormat, wavExt = nil, nil
+    if type(formats) == "table" then
+        for format, ext in pairs(formats) do
+            local normalized = (tostring(ext):lower():gsub("^%.", ""))
+            if normalized == "wav" then
+                wavFormat, wavExt = format, normalized
+                break
+            end
+        end
+    end
+
+    if wavFormat then
+        local codec = nil
+        local codecs = call_api(project, "GetAudioRenderCodecs", wavExt)
+        if type(codecs) == "table" then
+            for description, name in pairs(codecs) do
+                local d, n = tostring(description):lower(), tostring(name):lower()
+                if n:find("pcm", 1, true) or d:find("pcm", 1, true) then
+                    codec = name
+                    break
+                end
+            end
+            if codec == nil then
+                for _, name in pairs(codecs) do
+                    codec = name
+                    break
+                end
+            end
+        end
+
+        local candidates = { wavExt }
+        if tostring(wavFormat) ~= wavExt then
+            candidates[#candidates + 1] = wavFormat
+        end
+        for _, audioFormat in ipairs(candidates) do
+            local settings = { AudioFormat = audioFormat }
+            if codec ~= nil then settings.AudioCodec = codec end
+            if apply_render_settings(settings) then
+                print("[AutoSubs] Audio export format: " .. tostring(audioFormat) ..
+                    (codec and (" / " .. tostring(codec)) or ""))
+                return true
+            end
+        end
+        print("[AutoSubs] Resolve rejected AudioFormat '" .. tostring(wavExt) .. "' / '" ..
+            tostring(wavFormat) .. "'")
+    else
+        print("[AutoSubs] Resolve did not list a WAV audio render format")
+    end
+
+    local ok, fmtErr = pcall(function()
+        return project:SetCurrentRenderFormatAndCodec('wav', 'LinearPCM')
+    end)
+    if not ok or fmtErr == false then
+        print("[AutoSubs] Failed to set WAV render format: " .. tostring(fmtErr))
+        return false
+    end
+    return true
 end
 
 local function render_job_progress(jobId)
@@ -615,7 +745,8 @@ local function remove_stale_export_jobs(only_stalled)
         if type(job) == "table" then
             local name = tostring(job["OutputFilename"] or job["CustomName"] or "")
             local id = job["JobId"] or job["Id"]
-            if id ~= nil and id ~= currentExportJob.pid and name:match("^autosubs%-exported%-audio%-") then
+            if id ~= nil and id ~= currentExportJob.pid
+                and name:sub(1, #EXPORT_JOB_PREFIX) == EXPORT_JOB_PREFIX then
                 local removable = true
                 if only_stalled then
                     -- A live render's percentage ticks between two samples; a
@@ -683,20 +814,30 @@ function GetExportProgress()
         end
 
         if renderInProgress then
-            -- Progress check using playhead position compared to 'mark in' and 'mark out' points (better than job status)
-            local timeline = project:GetCurrentTimeline()
-            local currentTimecode = timeline:GetCurrentTimecode()
-            local frameRate = timeline:GetSetting("timelineFrameRate")
+            -- Progress comes from our own job's status (GetRenderJobStatus
+            -- with the job id). If Resolve can't report it, fall back to the
+            -- playhead position between 'mark in' and 'mark out'.
+            local pct = render_job_progress(currentExportJob.pid)
+            if type(pct) == "number" then
+                currentExportJob.progress = math.max(0, math.min(100, math.floor(pct + 0.5)))
+            else
+                pcall(function()
+                    local timeline = project:GetCurrentTimeline()
+                    local currentTimecode = timeline:GetCurrentTimecode()
+                    local frameRate = timeline_setting(timeline, "timelineFrameRate")
 
-            -- Playhead position in frames
-            local playheadPosition = timecode.frame_from_timecode(currentTimecode, tonumber(frameRate))
+                    -- Playhead position in frames
+                    local playheadPosition = timecode.frame_from_timecode(currentTimecode, tonumber(frameRate))
 
-            -- Get mark in and out from audioInfo (already in frames)
-            local markIn = currentExportJob.audioInfo.markIn
-            local markOut = currentExportJob.audioInfo.markOut
+                    -- Mark in and out from audioInfo (inclusive frames)
+                    local markIn = currentExportJob.audioInfo.markIn
+                    local markOut = currentExportJob.audioInfo.markOut
+                    local span = math.max(1, markOut - markIn)
 
-            -- Calculate progress percentage
-            currentExportJob.progress = math.floor(((playheadPosition - markIn) / (markOut - markIn)) * 100 + 0.5)
+                    currentExportJob.progress = math.max(0, math.min(100,
+                        math.floor(((playheadPosition - markIn) / span) * 100 + 0.5)))
+                end)
+            end
 
             return {
                 active = true,
@@ -747,9 +888,7 @@ function GetExportProgress()
                 and not currentExportJob.restartAttempted then
                 currentExportJob.restartAttempted = true
                 print("[AutoSubs] Render job never started; attempting one restart")
-                local restartOk, restarted = pcall(function()
-                    return project:StartRendering(currentExportJob.pid)
-                end)
+                local restartOk, restarted = pcall(start_render_job, currentExportJob.pid)
                 if restartOk and restarted ~= false then
                     return {
                         active = true,
@@ -851,30 +990,33 @@ end
 
 -- Helper function to get individual clips with their boundaries (for segment-based transcription)
 -- Returns a sorted array of clip segments: { { start, end, name }, ... }
+-- rangeStart/rangeEnd are inclusive timeline frames. startFrame/endFrame of
+-- each segment are inclusive too; start/end are seconds from the timeline
+-- start, with end at the *end* of the last frame (exclusive), as a time range.
 local function get_individual_clips(timeline, selectedTracks, rangeStart, rangeEnd)
     local allClips = {}
     local timelineStart = timeline:GetStartFrame()
-    local frameRate = timeline:GetSetting("timelineFrameRate")
+    local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
 
     for trackIndex, _ in pairs(selectedTracks) do
         local clips = timeline:GetItemListInTrack("audio", trackIndex)
         if clips then
             for _, clip in ipairs(clips) do
-                local clipStart = clip:GetStart()
-                local clipEnd = clip:GetEnd()
+                local clipFirst = clip:GetStart()
+                local clipLast = last_frame_of(clip:GetEnd())
                 local clipName = clip:GetName() or "Unnamed"
 
                 -- Skip clips entirely outside the marker region; clamp those that overlap
-                if clipEnd > rangeStart and clipStart < rangeEnd then
-                    local cs = math.max(clipStart, rangeStart)
-                    local ce = math.min(clipEnd, rangeEnd)
+                if clipLast >= clipFirst and clipLast >= rangeStart and clipFirst <= rangeEnd then
+                    local cs = math.max(clipFirst, rangeStart)
+                    local ce = math.min(clipLast, rangeEnd)
 
                     table.insert(allClips, {
                         startFrame = cs,
                         endFrame = ce,
                         -- Convert to seconds relative to timeline start
                         start = (cs - timelineStart) / frameRate,
-                        ["end"] = (ce - timelineStart) / frameRate,
+                        ["end"] = (ce + 1 - timelineStart) / frameRate,
                         name = clipName
                     })
                 end
@@ -893,7 +1035,8 @@ local function get_individual_clips(timeline, selectedTracks, rangeStart, rangeE
         else
             local lastClip = mergedClips[#mergedClips]
             -- If this clip overlaps or is adjacent to the last one, merge them
-            if clip.startFrame <= lastClip.endFrame then
+            -- (inclusive frames: adjacent means it starts on the frame after).
+            if clip.startFrame <= lastClip.endFrame + 1 then
                 lastClip.endFrame = math.max(lastClip.endFrame, clip.endFrame)
                 lastClip["end"] = math.max(lastClip["end"], clip["end"])
                 lastClip.name = lastClip.name .. " + " .. clip.name
@@ -908,14 +1051,16 @@ end
 
 -- Helper function to resolve in/out markers to absolute timeline frame positions.
 -- timeline:GetMarkInOut() returns a dict like {audio={in=0,out=134}, video={...}}
--- where values are RELATIVE to the timeline start (0-based). Clip positions
--- (clip:GetStart()/GetEnd()) however are ABSOLUTE timeline frames, so we must
--- offset markers by timeline:GetStartFrame() before comparing.
--- If only one of in/out is set, the missing side defaults to the timeline
--- start/end frame respectively.
+-- where values are RELATIVE to the timeline start (0-based) and inclusive.
+-- Clip positions (clip:GetStart()/GetEnd()) however are ABSOLUTE timeline
+-- frames, so we must offset markers by timeline:GetStartFrame() before
+-- comparing.
+-- If only one of in/out is set, the missing side defaults to the timeline's
+-- first/last frame respectively. Returns an inclusive [in, out] range clamped
+-- to the timeline.
 local function get_marker_range(timeline)
     local startFrame = timeline:GetStartFrame()
-    local endFrame = timeline:GetEndFrame()
+    local lastFrame = last_frame_of(timeline:GetEndFrame())
 
     local marks = {}
     if timeline.GetMarkInOut then
@@ -925,14 +1070,20 @@ local function get_marker_range(timeline)
     local m = marks["audio"] or marks["video"] or {}
 
     local inAbs = m["in"] and (m["in"] + startFrame) or startFrame
-    local outAbs = m["out"] and (m["out"] + startFrame) or endFrame
+    local outAbs = m["out"] and (m["out"] + startFrame) or lastFrame
 
+    inAbs = math.max(startFrame, math.min(inAbs, lastFrame))
+    outAbs = math.max(inAbs, math.min(outAbs, lastFrame))
     return inAbs, outAbs
 end
 
 -- Helper function to find clip boundaries on selected audio tracks within in/out markers.
 -- Clips entirely outside the marker region are ignored. Clips that overlap the
 -- region are clamped to the marker boundaries.
+-- rangeStart/rangeEnd and the returned first/last frames are all inclusive,
+-- ready to be used as render MarkIn/MarkOut. A clip's GetEnd() is the frame
+-- after its last one, which is what put MarkOut one frame past the end of the
+-- timeline in #1061.
 local function get_clip_boundaries(timeline, selectedTracks, rangeStart, rangeEnd)
     local earliestStart = nil
     local latestEnd = nil
@@ -941,19 +1092,19 @@ local function get_clip_boundaries(timeline, selectedTracks, rangeStart, rangeEn
         local clips = timeline:GetItemListInTrack("audio", trackIndex)
         if clips then
             for _, clip in ipairs(clips) do
-                local clipStart = clip:GetStart()
-                local clipEnd = clip:GetEnd()
+                local clipFirst = clip:GetStart()
+                local clipLast = last_frame_of(clip:GetEnd())
 
-                -- Skip clips completely outside the marker region
-                if clipEnd > rangeStart and clipStart < rangeEnd then
-                    local start = math.max(clipStart, rangeStart)
-                    local end_ = math.min(clipEnd, rangeEnd)
+                -- Skip empty clips and clips completely outside the marker region
+                if clipLast >= clipFirst and clipLast >= rangeStart and clipFirst <= rangeEnd then
+                    local first = math.max(clipFirst, rangeStart)
+                    local last = math.min(clipLast, rangeEnd)
 
-                    if earliestStart == nil or start < earliestStart then
-                        earliestStart = start
+                    if earliestStart == nil or first < earliestStart then
+                        earliestStart = first
                     end
-                    if latestEnd == nil or end_ > latestEnd then
-                        latestEnd = end_
+                    if latestEnd == nil or last > latestEnd then
+                        latestEnd = last
                     end
                 end
             end
@@ -1028,25 +1179,11 @@ function ExportAudio(req)
         timeline:SetTrackEnable("audio", i, isEnabled)
     end
 
-    local exportName = "autosubs-exported-audio-" ..
+    local exportName = EXPORT_JOB_PREFIX ..
         os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(math.random(100000, 999999))
 
-    -- Build render settings. Both key spellings are sent: older Resolve docs
-    -- show "ExportVideo"/"ExportAudio" while some versions accept the "Is*"
-    -- forms; unknown keys are ignored, so setting both covers both.
-    local renderSettings = {
-        TargetDir = outputDir,
-        CustomName = exportName,
-        RenderMode = "Single clip",
-        ExportVideo = false,
-        ExportAudio = true,
-        IsExportVideo = false,
-        IsExportAudio = true,
-        AudioBitDepth = 24,
-        AudioSampleRate = 44100
-    }
-
-    -- Determine the broad region to export (in/out markers or entire timeline)
+    -- Determine the broad region to export (in/out markers or entire
+    -- timeline) as an inclusive [first, last] frame range.
     local rangeStart, rangeEnd
     if exportRange == "inout" then
         local ok, inPt, outPt = pcall(get_marker_range, timeline)
@@ -1058,8 +1195,12 @@ function ExportAudio(req)
         end
     else
         rangeStart = timeline:GetStartFrame()
-        rangeEnd = timeline:GetEndFrame()
+        rangeEnd = last_frame_of(timeline:GetEndFrame())
     end
+
+    -- Render range: inclusive MarkIn/MarkOut frames, or nil to keep the
+    -- Deliver page's own In/Out.
+    local marks = nil
 
     -- Trim to actual clip boundaries (skip leading/trailing silence). Fall back
     -- to the full region if no clips are found (nil would crash the print below).
@@ -1071,9 +1212,8 @@ function ExportAudio(req)
             exportStart = rangeStart
             exportEnd = rangeEnd
         end
-        renderSettings.MarkIn = exportStart
-        renderSettings.MarkOut = exportEnd
-        print("[AutoSubs] Export range: " .. tostring(exportStart) .. " - " .. tostring(exportEnd))
+        marks = { MarkIn = exportStart, MarkOut = math.max(exportStart, exportEnd) }
+        print("[AutoSubs] Export range: " .. tostring(marks.MarkIn) .. " - " .. tostring(marks.MarkOut))
     end
 
     -- Capture markers before the Deliver switch clobbers them.
@@ -1101,27 +1241,70 @@ function ExportAudio(req)
         -- with whatever preset was last selected and the app waits for a WAV that
         -- never appears. Check the return and configure audio-only output directly.
         local presetLoaded = project:LoadRenderPreset('Audio Only')
-        if not presetLoaded then
-            print("[AutoSubs] 'Audio Only' render preset not found; configuring WAV output directly")
-            local ok, fmtErr = pcall(function()
-                project:SetCurrentRenderFormatAndCodec('wav', 'LinearPCM')
-            end)
-            if not ok then
-                print("[AutoSubs] Failed to set WAV render format: " .. tostring(fmtErr))
-            end
+
+        -- One output file for the whole range. RenderMode is not a render
+        -- setting; the mode has its own call (Project.SetCurrentRenderMode:
+        -- 0 individual clips, 1 single clip).
+        local modeOk, modeSet = pcall(function() return project:SetCurrentRenderMode(1) end)
+        if not modeOk or modeSet == false then
+            print("[AutoSubs] Could not switch the Deliver page to single clip render mode")
         end
 
-        project:SetRenderSettings(renderSettings)
+        -- Output location, audio-only export and range: without these the job
+        -- renders somewhere else (or something else) and the app would wait
+        -- for a file that never appears, so a refusal is fatal. Keys per
+        -- RenderSettings in the 21.2 reference (ExportVideo/ExportAudio, not
+        -- the IsExport* names RenderJobInfo reports back). SelectAllFrames
+        -- has to be off, or Resolve ignores MarkIn/MarkOut and renders the
+        -- whole timeline, which would shift every subtitle by the offset.
+        local core = {
+            TargetDir = outputDir,
+            CustomName = exportName,
+            ExportVideo = false,
+            ExportAudio = true,
+        }
+        if marks then
+            core.SelectAllFrames = false
+            core.MarkIn = marks.MarkIn
+            core.MarkOut = marks.MarkOut
+        end
+        local coreOk, coreErr = apply_render_settings(core)
+        if not coreOk then
+            error("Resolve rejected the export settings (SetRenderSettings with TargetDir, CustomName, " ..
+                "ExportVideo, ExportAudio" ..
+                (marks and (", MarkIn " .. marks.MarkIn .. ", MarkOut " .. marks.MarkOut) or "") ..
+                ")" .. (coreErr and (": " .. coreErr) or ""))
+        end
 
+        if not presetLoaded then
+            print("[AutoSubs] 'Audio Only' render preset not found; configuring WAV output directly")
+            configure_wav_output()
+        end
+
+        -- Quality: best effort, the codec may fix its own bit depth.
+        local qualityOk = apply_render_settings({ AudioBitDepth = 24, AudioSampleRate = 44100 })
+        if not qualityOk then
+            print("[AutoSubs] Resolve kept its own audio bit depth / sample rate for the export")
+        end
+
+        -- AddRenderJob() returns the new job's id, or "" when Resolve could
+        -- not queue it (an out-of-range MarkOut did this in #1061). Waiting on
+        -- an empty id is what hung the export, so fail with a reason instead.
         local pid = project:AddRenderJob()
+        if not valid_job_id(pid) then
+            error("Resolve could not queue the audio render job (AddRenderJob returned " ..
+                (pid == nil and "nothing" or ('"' .. tostring(pid) .. '"')) .. ")" ..
+                (marks and (" for frames " .. marks.MarkIn .. " - " .. marks.MarkOut) or "") ..
+                ". Check the Deliver page for a warning about the render range or output folder.")
+        end
         currentExportJob.pid = pid
-        local started = project:StartRendering(pid)
+        local started = start_render_job(pid)
         if not started then
             -- Resolve occasionally refuses the start while the Deliver page is
             -- still settling after the preset switch; try once more.
             print("[AutoSubs] StartRendering returned false; retrying once")
             bmd.wait(0.5)
-            started = project:StartRendering(pid)
+            started = start_render_job(pid)
         end
         if not started then
             error("Resolve refused to start the render job (StartRendering returned false)")
@@ -1153,21 +1336,21 @@ function ExportAudio(req)
             jobInfo = {
                 TargetDir = outputDir,
                 OutputFilename = exportName .. ".wav",
-                MarkIn = renderSettings.MarkIn,
-                MarkOut = renderSettings.MarkOut
+                MarkIn = marks and marks.MarkIn,
+                MarkOut = marks and marks.MarkOut
             }
         end
 
         -- Use timeline bounds when neither the job record nor our render settings
         -- provide marks, so the offset and progress calculations never divide by zero.
         local timelineStart = timeline:GetStartFrame()
-        local timelineEnd = timeline:GetEndFrame()
-        local markIn = jobInfo["MarkIn"] or renderSettings.MarkIn or timelineStart
-        local markOut = jobInfo["MarkOut"] or renderSettings.MarkOut or timelineEnd
+        local timelineLast = last_frame_of(timeline:GetEndFrame())
+        local markIn = jobInfo["MarkIn"] or (marks and marks.MarkIn) or timelineStart
+        local markOut = jobInfo["MarkOut"] or (marks and marks.MarkOut) or timelineLast
 
         -- Calculate offset to align subtitles back to timeline (exported audio starts at mark in, not timeline 0)
         local framesFromTimelineStart = markIn - timeline:GetStartFrame()
-        local frameRate = timeline:GetSetting("timelineFrameRate") or 24
+        local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate")) or 24
         local timeOffsetInSeconds = framesFromTimelineStart / frameRate
 
         local targetDir = jobInfo["TargetDir"] or outputDir
@@ -1312,7 +1495,8 @@ end
 
 local function get_mark_in_out(timeline, data)
     local timelineStart = timeline:GetStartFrame()
-    local timelineEnd = timeline:GetEndFrame()
+    -- Inclusive, like GetMarkInOut()'s out point (see last_frame_of).
+    local timelineEnd = last_frame_of(timeline:GetEndFrame())
     local markIn = data["mark_in"]
     local markOut = data["mark_out"]
 

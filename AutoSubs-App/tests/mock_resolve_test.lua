@@ -447,6 +447,8 @@ local function wire_render(opts)
         savePreset = opts.savePreset ~= false,
         failStarts = opts.failStarts or 0,
         silentStarts = opts.silentStarts or 0,
+        settingsCalls = {},
+        startArgs = {},
     }
     function r:add_job(fields)
         self.nextId = self.nextId + 1
@@ -473,7 +475,12 @@ local function wire_render(opts)
     project.IsRenderingInProgress = function() return r.rendering end
     project.GetRenderJobList = function() return r.jobs end
     project.AddRenderJob = function()
-        return r:add_job({ CustomName = "autosubs-exported-audio-new.wav" }).JobId
+        r.addCalls = (r.addCalls or 0) + 1
+        if opts.addJobReturns ~= nil or opts.addJobReturnsNil then
+            return opts.addJobReturns -- "" or nil: Resolve could not queue it
+        end
+        local name = (r.renderSettings and r.renderSettings.CustomName or "unnamed") .. ".wav"
+        return r:add_job({ OutputFilename = name }).JobId
     end
     project.DeleteRenderJob = function(_, id)
         r.deletedJobs[#r.deletedJobs + 1] = id
@@ -482,8 +489,12 @@ local function wire_render(opts)
         end
         return true
     end
-    project.StartRendering = function(_, id)
+    -- Project.StartRendering(jobIds): a list of job ids, never a bare id.
+    project.StartRendering = function(_, ids)
         r.startCalls = r.startCalls + 1
+        r.startArgs[#r.startArgs + 1] = ids
+        if type(ids) ~= "table" then return false end
+        local id = ids[1]
         if r.failStarts > 0 then
             r.failStarts = r.failStarts - 1
             return false
@@ -528,7 +539,21 @@ local function wire_render(opts)
         r.presets[name] = nil
         return true
     end
-    project.SetRenderSettings = function(_, s) r.renderSettings = s; return true end
+    -- Settings accumulate across calls like the Deliver page does.
+    project.SetRenderSettings = function(_, s)
+        r.settingsCalls[#r.settingsCalls + 1] = s
+        if opts.rejectSettings and opts.rejectSettings(s) then return false end
+        r.renderSettings = r.renderSettings or {}
+        for k, v in pairs(s) do r.renderSettings[k] = v end
+        return true
+    end
+    if opts.audioFormats then
+        project.GetAudioRenderFormats = function() return opts.audioFormats end
+        project.GetAudioRenderCodecs = function(_, ext) return (opts.audioCodecs or {})[ext] end
+    else
+        project.GetAudioRenderFormats = nil
+        project.GetAudioRenderCodecs = nil
+    end
     project.GetCurrentRenderFormatAndCodec = function()
         return { format = "quicktime", codec = "h264" }
     end
@@ -541,10 +566,18 @@ local function wire_render(opts)
     return r
 end
 
-local function run_export(name, r)
-    tl = make_timeline({ trackCount = 1 })
+-- opts.timeline: make_timeline options; opts.clips: { {start, endExclusive} }
+-- audio clips on A1 (default: one clip over the first minute);
+-- opts.range: "entire" (default) or "inout"; opts.markInOut: GetMarkInOut().
+local function run_export(name, r, opts)
+    opts = opts or {}
+    tl = make_timeline(opts.timeline or { trackCount = 1 })
     -- an audio clip covering the range so get_clip_boundaries finds content
-    tl.tracks[1].items[1] = { handle = make_item(0, 24 * 60, nil) }
+    local clips = opts.clips or { { 0, 24 * 60 } }
+    for i, c in ipairs(clips) do
+        tl.tracks[1].items[i] = { handle = make_item(c[1], c[2], nil) }
+    end
+    tl.markInOut = opts.markInOut
     mp = make_media_pool(tl, {})
     wire_project(tl, mp)
     print("\n=== " .. name .. " ===")
@@ -552,7 +585,7 @@ local function run_export(name, r)
         func = "ExportAudio",
         outputDir = "/tmp/luatest/out",
         inputTracks = { 1 },
-        exportRange = "entire",
+        exportRange = opts.range or "entire",
     }), r
 end
 
@@ -677,6 +710,163 @@ do
     check(prog and prog.completed == true, "completes", tostring(prog and prog.error))
     check(r.fmt == "quicktime:h264", "format/codec restored", tostring(r.fmt))
     check(r.mode == 0, "render mode restored", tostring(r.mode))
+end
+
+-- E8: render settings use the documented keys, the mode goes through
+-- SetCurrentRenderMode, and StartRendering gets a list of job ids.
+do
+    local r = wire_render()
+    local res = run_export("documented render keys and single clip mode", r)
+    check(res and res.started == true, "export started", tostring(res and res.error))
+    check(r.mode == 1, "SetCurrentRenderMode(1) for a single clip", tostring(r.mode))
+    local s = r.renderSettings or {}
+    check(s.ExportVideo == false and s.ExportAudio == true, "ExportVideo=false, ExportAudio=true")
+    check(s.SelectAllFrames == false, "SelectAllFrames off so MarkIn/MarkOut apply", tostring(s.SelectAllFrames))
+    check(s.TargetDir == "/tmp/luatest/out", "TargetDir set", tostring(s.TargetDir))
+    check(type(s.CustomName) == "string" and s.CustomName:sub(1, #"autosubs-exported-audio-") == "autosubs-exported-audio-",
+        "CustomName carries the export prefix", tostring(s.CustomName))
+    local badKey = nil
+    for _, call in ipairs(r.settingsCalls) do
+        for _, k in ipairs({ "IsExportVideo", "IsExportAudio", "RenderMode" }) do
+            if call[k] ~= nil then badKey = k end
+        end
+    end
+    check(badKey == nil, "no undocumented render setting keys", tostring(badKey))
+    local arg = r.startArgs[1]
+    check(type(arg) == "table" and arg[1] == res.pid and #arg == 1, "StartRendering({ jobId })",
+        type(arg) .. " " .. tostring(type(arg) == "table" and arg[1]))
+    r:finish_job(res.pid)
+    GetExportProgress()
+end
+
+-- E9 (#1061): a clip that runs to the very end of the timeline. GetEnd() and
+-- GetEndFrame() are exclusive, MarkOut is inclusive: MarkOut must be the last
+-- frame, not one past it.
+do
+    local r = wire_render()
+    local res = run_export("#1061 clip to the timeline end, whole timeline", r, {
+        timeline = { trackCount = 1, startFrame = 86400, endFrame = 86400 + 240 },
+        clips = { { 86400, 86400 + 240 } },
+    })
+    check(res and res.started == true, "export started", tostring(res and res.error))
+    local s = r.renderSettings or {}
+    check(s.MarkIn == 86400, "MarkIn is the first frame", tostring(s.MarkIn))
+    check(s.MarkOut == 86400 + 239, "MarkOut is the last frame, not GetEnd()", tostring(s.MarkOut))
+end
+
+do
+    local r = wire_render()
+    run_export("#1061 clip ending mid-timeline", r, {
+        clips = { { 100, 200 } },
+    })
+    local s = r.renderSettings or {}
+    check(s.MarkIn == 100 and s.MarkOut == 199, "clip [100,200) exports frames 100-199",
+        tostring(s.MarkIn) .. "-" .. tostring(s.MarkOut))
+end
+
+do
+    local r = wire_render()
+    run_export("#1061 empty tracks fall back to the whole timeline", r, {
+        timeline = { trackCount = 1, startFrame = 0, endFrame = 480 },
+        clips = {},
+    })
+    local s = r.renderSettings or {}
+    check(s.MarkIn == 0 and s.MarkOut == 479, "whole timeline is frames 0-479",
+        tostring(s.MarkIn) .. "-" .. tostring(s.MarkOut))
+end
+
+do
+    local r = wire_render()
+    run_export("#1061 in/out range (relative marks, inclusive out)", r, {
+        timeline = { trackCount = 1, startFrame = 86400, endFrame = 86400 + 2880 },
+        clips = { { 86400, 86400 + 2880 } },
+        range = "inout",
+        markInOut = { audio = { ["in"] = 10, out = 100 } },
+    })
+    local s = r.renderSettings or {}
+    check(s.MarkIn == 86410 and s.MarkOut == 86500, "marks 10..100 render 86410-86500",
+        tostring(s.MarkIn) .. "-" .. tostring(s.MarkOut))
+end
+
+do
+    local r = wire_render()
+    run_export("#1061 out mark past the end is clamped", r, {
+        timeline = { trackCount = 1, startFrame = 0, endFrame = 240 },
+        clips = { { 0, 240 } },
+        range = "inout",
+        markInOut = { audio = { ["in"] = 0, out = 400 } },
+    })
+    local s = r.renderSettings or {}
+    check(s.MarkOut == 239, "MarkOut clamped to the last frame", tostring(s.MarkOut))
+end
+
+-- E10: AddRenderJob() returning "" (job not queued) fails fast with a reason
+-- instead of waiting forever on an empty job id.
+do
+    local r = wire_render({ addJobReturns = "" })
+    local res = run_export("AddRenderJob returns an empty id", r)
+    check(res and res.error == true, "error returned", tostring(res and res.started))
+    check(res and tostring(res.detail):find("AddRenderJob", 1, true) ~= nil, "detail names AddRenderJob",
+        tostring(res and res.detail))
+    check(r.startCalls == 0, "StartRendering never called", "calls=" .. r.startCalls)
+    check(not has_value(r.deletedJobs, ""), "no attempt to delete a job with an empty id")
+    check(has_value(r.loadedPresets, r.savedPresets[1] or ""), "user settings restored")
+    local prog = GetExportProgress()
+    check(prog and prog.active == false, "no export left running", tostring(prog and prog.active))
+end
+
+do
+    local r = wire_render({ addJobReturnsNil = true })
+    local res = run_export("AddRenderJob returns nothing", r)
+    check(res and res.error == true, "error returned for a nil job id", tostring(res and res.started))
+end
+
+-- E11: no 'Audio Only' preset: WAV + PCM picked from Resolve's own lists.
+do
+    local r = wire_render({
+        audioOnly = false,
+        audioFormats = { ["Wave"] = "wav", ["MP3"] = "mp3" },
+        audioCodecs = { wav = { ["Linear PCM"] = "LinearPCM" } },
+    })
+    local res = run_export("WAV codec found by lookup", r)
+    check(res and res.started == true, "export started", tostring(res and res.error))
+    local s = r.renderSettings or {}
+    check(s.AudioFormat == "wav" and s.AudioCodec == "LinearPCM", "AudioFormat/AudioCodec from the lookups",
+        tostring(s.AudioFormat) .. "/" .. tostring(s.AudioCodec))
+    check(r.fmt == nil, "legacy SetCurrentRenderFormatAndCodec not needed", tostring(r.fmt))
+end
+
+do
+    local r = wire_render({
+        audioOnly = false,
+        audioFormats = { ["Wave"] = "wav" },
+        audioCodecs = { wav = { ["Linear PCM"] = "LinearPCM" } },
+        rejectSettings = function(s) return s.AudioFormat == "wav" end,
+    })
+    run_export("AudioFormat retried with the format name", r)
+    local s = r.renderSettings or {}
+    check(s.AudioFormat == "Wave", "format name used when the extension is rejected", tostring(s.AudioFormat))
+end
+
+-- E12: a refused core settings call aborts with a reason and cleans up.
+do
+    local r = wire_render({ rejectSettings = function(s) return s.TargetDir ~= nil end })
+    local res = run_export("rejected export settings", r)
+    check(res and res.error == true, "error returned", tostring(res and res.started))
+    check((r.addCalls or 0) == 0, "no job queued with the wrong settings")
+end
+
+-- E13: progress comes from GetRenderJobStatus for our job id.
+do
+    local r = wire_render()
+    local res = run_export("progress from job status", r)
+    local job = r:find_job(res.pid)
+    job.pct = 40
+    local prog = GetExportProgress()
+    check(prog and prog.active == true and prog.progress == 40, "progress 40% from the job status",
+        tostring(prog and prog.progress))
+    r:finish_job(res.pid)
+    GetExportProgress()
 end
 
 -- W1: Moving a word marker before the preceding word's stored end survives
