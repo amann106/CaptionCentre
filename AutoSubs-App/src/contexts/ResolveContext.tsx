@@ -80,7 +80,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
         errorMessage.includes('Connection refused') ||
         errorMessage.includes('tcp connect error') ||
         errorMessage.includes('DaVinci Resolve is not running') ||
-        errorMessage.includes('AutoSubs bridge is unavailable')
+        errorMessage.includes('CaptionCentre bridge is unavailable')
       ) {
         return;
       }
@@ -168,7 +168,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
           setTimelineInfo(EMPTY_TIMELINE_INFO);
         } else if (
           errorMessage.includes('DaVinci Resolve is not running') ||
-          errorMessage.includes('AutoSubs bridge is unavailable') ||
+          errorMessage.includes('CaptionCentre bridge is unavailable') ||
           errorMessage.includes('Connection refused') ||
           errorMessage.includes('tcp connect error')
         ) {

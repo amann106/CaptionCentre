@@ -7,7 +7,7 @@
     "dev": "node scripts/dev.js",
     "build": "npm run build:web",
     "build:web": "tsc && vite build",
-    "build:tauri-prep": "npm run build:web && node scripts/gen-resolve-linux.js",
+    "build:tauri-prep": "npm run build:web && node scripts/resolve-bundle.js",
     "preview": "vite preview",
     "tauri": "tauri",
     "dev:frontend": "vite",
@@ -21,7 +21,8 @@
     "build:mac:x86_64": "dotenv -- npm run tauri build -- -- --no-default-features --features mac-x86_64",
     "bump-version": "node scripts/bump-version.mjs",
     "test": "node --experimental-strip-types --test \"scripts/*.test.ts\"",
-    "setup-resolve": "node scripts/setup-resolve-dev.js"
+    "setup-resolve": "node scripts/setup-resolve-dev.js",
+    "bundle-resolve": "node scripts/resolve-bundle.js"
   },
   "dependencies": {
     "@fontsource/figtree": "^5.2.10",

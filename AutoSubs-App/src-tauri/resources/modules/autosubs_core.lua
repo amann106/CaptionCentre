@@ -2816,42 +2816,74 @@ local handlers = {
     end,
 }
 
--- Write an ack / response for a request into Fusion.prefs. Rust polls the
--- prefs file on disk; SetPrefs + SavePrefs is the only channel back that the
--- sandboxed scripting state still allows.
-local function bridge_write(key, value)
-    if not fusion then
-        return
+-- ---------------------------------------------------------------------------
+-- Mailbox bridge (see resolve_bridge.rs for the app side and message format).
+-- Every file goes through CaptionCentre_io (fusion:OpenFile line I/O): the
+-- only file access the 21.1.2+ scripting sandbox still allows.
+-- ---------------------------------------------------------------------------
+local BRIDGE_PREFS = "Global.CaptionCentreBridge."
+local RESPONSE_CHUNK_BYTES = 32 * 1024
+local ACK_FILE, RESPONSE_FILE
+
+-- Write a complete message: header, chunk lines, then "CCEND <id>". The app
+-- ignores the file until the end line is present, so a reader that catches us
+-- mid-write simply polls again. Retries cover a reader holding the file open.
+local function write_message(path, header, chunks, id)
+    local lines = { header }
+    for i = 1, #chunks do
+        lines[#lines + 1] = chunks[i]
     end
-    -- Retry a few times: SavePrefs can transiently fail while Resolve is
-    -- writing the file itself.
+    lines[#lines + 1] = "CCEND " .. id
+    local last_err
     for _ = 1, 5 do
-        local ok = pcall(function()
-            fusion:SetPrefs(key, value)
-            fusion:SavePrefs()
-        end)
+        local ok, err = CaptionCentre_io.write_lines(path, lines)
         if ok then
-            return
+            return true
         end
+        last_err = err
         bmd.wait(0.05)
     end
+    print("[CaptionCentre Server] Could not write " .. tostring(path) .. ": " .. tostring(last_err))
+    return false
 end
 
 local function bridge_ack(id)
-    bridge_write("Global.AutoSubsBridge.Ack", id)
+    write_message(ACK_FILE, "CCACK 1 " .. id, {}, id)
 end
 
 local function bridge_respond(id, body_json)
-    -- Response strings can hold bytes ≥0x80 in two encodings at once: ANSI
+    -- Response strings can hold bytes >= 0x80 in two encodings at once: ANSI
     -- code-page bytes from Resolve's API (names, paths) and UTF-8 from values
-    -- the app sent that we echo back. Neither survives as raw JSON text, so
-    -- each such byte is escaped as a \uE0xx private-use marker — the payload
-    -- stays pure ASCII and the app maps the markers back to bytes, decoding
-    -- each string as UTF-8-or-ANSI on its side.
+    -- the app sent that we echo back. Each such byte is escaped as a \uE0xx
+    -- private-use marker so the payload is pure ASCII; the app maps the
+    -- markers back and decodes each string as UTF-8-or-ANSI.
     local safe = body_json:gsub("[\128-\255]", function(c)
         return string.format("\\u%04x", 0xE000 + c:byte())
     end)
-    bridge_write("Global.AutoSubsBridge.Response", id .. ":" .. AutoSubs_base64(safe))
+    local chunks = {}
+    for i = 1, #safe, RESPONSE_CHUNK_BYTES do
+        chunks[#chunks + 1] = safe:sub(i, i + RESPONSE_CHUNK_BYTES - 1)
+    end
+    write_message(RESPONSE_FILE, "CCRESP 1 " .. id .. " " .. #chunks, chunks, id)
+end
+
+-- Read request.txt. The app publishes it with a rename, so it is complete when
+-- it exists; the end-line check still guards against anything unexpected.
+-- The body is JSON text — it is decoded, never executed.
+local function read_request(path)
+    local lines = CaptionCentre_io.read_lines(path)
+    if not lines or not lines[1] then
+        return nil
+    end
+    local id, count = lines[1]:match("^CCREQ 1 (%d+) (%d+)$")
+    if not id then
+        return nil
+    end
+    count = tonumber(count)
+    if lines[count + 2] ~= "CCEND " .. id then
+        return nil
+    end
+    return { id = id, body = table.concat(lines, "", 2, count + 1) }
 end
 
 -- Claim a mailbox request so only one loop handles it. A raced takeover or
@@ -2862,7 +2894,7 @@ local function bridge_claim(req_id, instance_id)
     if not fusion then
         return true
     end
-    local key = "Global.AutoSubsBridge.Claim"
+    local key = BRIDGE_PREFS .. "Claim"
     local mine = instance_id .. ":" .. req_id
     local ok, claim = pcall(fusion.GetPrefs, fusion, key)
     if ok and type(claim) == "string" and claim ~= mine
@@ -2875,29 +2907,111 @@ local function bridge_claim(req_id, instance_id)
     return ok2 and final == mine
 end
 
+local function handle_request(req, instance_id)
+    local quit, reload = false, false
+    local data, _, jerr = json.decode(req.body, 1, nil)
+    local body = nil
+    local success, err = pcall(function()
+        if type(data) == "table" then
+            local handler = handlers[data.func]
+            if handler then
+                print("[CaptionCentre Server] " .. tostring(data.func))
+                local result, control = handler(data)
+                body = safe_json(result == nil and { message = "OK" } or result)
+                if control then
+                    quit = control.quit or false
+                    reload = control.reload or false
+                    -- Wind down a raced duplicate too: it would otherwise
+                    -- outlive an Exit.
+                    if control.quit and fusion then
+                        pcall(fusion.SetPrefs, fusion, BRIDGE_PREFS .. "Stop",
+                            tostring(os.time()) .. " " .. tostring({}))
+                    end
+                end
+            else
+                print("[CaptionCentre Server] Invalid function name: " .. tostring(data.func))
+                body = safe_json({ error = true, message = "Invalid function name", func = data.func })
+            end
+        else
+            body = safe_json({ error = true, message = "Invalid JSON data" })
+            print("[CaptionCentre Server] Invalid JSON data: " .. tostring(jerr))
+        end
+    end)
+
+    if body == nil then
+        body = safe_json({ message = "OK" })
+    end
+    if not success then
+        local errMsg = tostring(err)
+        body = safe_json({
+            error = true,
+            message = "Server handler failed",
+            detail = errMsg,
+            func = type(data) == "table" and data.func or nil,
+        })
+        print("[CaptionCentre Server] handler error (" ..
+            tostring(type(data) == "table" and data.func or "<unknown>") .. "): " .. errMsg)
+    end
+    bridge_respond(req.id, body)
+    return quit, reload
+end
+
+-- Swap in the module bundle the app installed with its current version and
+-- restart the bridge on it. Returns false (old code keeps running) if the new
+-- bundle can't be read or compiled.
+local function reload_from_installed_bundle()
+    local path = join_path(resources_path, "CaptionCentre.modules.lua")
+    local lines, read_err = CaptionCentre_io.read_lines(path)
+    if not lines then
+        print("[CaptionCentre Server] Reload: could not read " .. path .. ": " .. tostring(read_err))
+        return false
+    end
+    local chunk, load_err = load(table.concat(lines, "\n"), "=CaptionCentre/modules")
+    if not chunk then
+        print("[CaptionCentre Server] Reload: could not compile the new modules: " .. tostring(load_err))
+        return false
+    end
+    local ok, bundle = pcall(chunk)
+    if not ok or type(bundle) ~= "table" or type(bundle.autosubs_core) ~= "string" then
+        print("[CaptionCentre Server] Reload: the new module bundle is invalid")
+        return false
+    end
+    local previous_bundle, previous_loaded = CaptionCentre_bundle, AutoSubs_loaded
+    CaptionCentre_bundle = bundle
+    AutoSubs_loaded = {}
+    local load_ok, new_core = pcall(AutoSubs_require, "autosubs_core")
+    if not load_ok or type(new_core) ~= "table" or type(new_core.Init) ~= "function" then
+        print("[CaptionCentre Server] Reload: the new core failed to load: " .. tostring(new_core))
+        CaptionCentre_bundle, AutoSubs_loaded = previous_bundle, previous_loaded
+        return false
+    end
+    print("[CaptionCentre Server] Reloaded with the newly installed modules.")
+    -- Init tail-calls StartServer on the new code; returns when that loop ends.
+    local init_ok, init_err = pcall(new_core.Init, new_core, main_app, resources_path, DEV_MODE)
+    if not init_ok then
+        print("[CaptionCentre Server] Reloaded bridge stopped: " .. tostring(init_err))
+    end
+    return true
+end
+
 function StartServer()
-    -- File-mailbox loop: the desktop app drops request.lua in the shared
-    -- mailbox directory; we ack it, run the handler, and write the response
-    -- into Fusion.prefs (see resolve_bridge.rs for the other side).
+    -- File-mailbox loop: the app drops request.txt in the mailbox directory;
+    -- we ack it, run the handler, and write response.txt.
     local quitServer = false
     local shouldReload = false
-    -- Last handled request id lives in the AUTOSUBS_LAST_REQUEST_ID global
-    -- so it survives hot-reloads: a lingering request file can't be
-    -- re-dispatched after ReloadServer.
     -- Handshake identity (see bootstrap.lua): a loop exits when the Stop pref
     -- changes from the value it saw at startup, so a Stop aimed at a previous
-    -- loop (or a stale one persisted to disk) never kills a fresh loop.
-    -- Request claims name this incarnation so a duplicate can't re-run them.
+    -- loop never kills a fresh one. Request claims name this incarnation so a
+    -- duplicate can't re-run them. The last handled request id lives in the
+    -- AUTOSUBS_LAST_REQUEST_ID global so it survives reloads.
     local stop_snapshot = ""
     local last_probe = ""
     if fusion then
-        local ok, s = pcall(fusion.GetPrefs, fusion, "Global.AutoSubsBridge.Stop")
+        local ok, s = pcall(fusion.GetPrefs, fusion, BRIDGE_PREFS .. "Stop")
         if ok and type(s) == "string" then
             stop_snapshot = s
         end
-        -- Same for Probe: a token persisted to disk by an earlier SavePrefs
-        -- must not be re-acked on behalf of a launcher that asked ages ago.
-        local pok, p = pcall(fusion.GetPrefs, fusion, "Global.AutoSubsBridge.Probe")
+        local pok, p = pcall(fusion.GetPrefs, fusion, BRIDGE_PREFS .. "Probe")
         if pok and type(p) == "string" then
             last_probe = p
         end
@@ -2908,208 +3022,91 @@ function StartServer()
     -- If a launch claimed the bridge while we were offline (e.g. during a
     -- reload), it owns it now — bow out instead of running a second loop.
     if fusion then
-        local ok, owner = pcall(fusion.GetPrefs, fusion, "Global.AutoSubsBridge.Owner")
+        local ok, owner = pcall(fusion.GetPrefs, fusion, BRIDGE_PREFS .. "Owner")
         if ok and type(owner) == "string" and owner ~= "" and owner ~= instance_id then
             return
         end
     end
 
+    print("[CaptionCentre Server] Ready. Leave this running while you use CaptionCentre.")
+
     while not quitServer do
-        -- Resident-bridge handshake (see bootstrap.lua): every bound fusion:
-        -- call is marshaled through Resolve's UI event queue, and a queued
-        -- prefs event landing during Resolve's shutdown teardown has crashed
-        -- the app — so the idle loop touches prefs only ~2x/sec (10 ticks of
-        -- the 50 ms wait) and writes nothing at all unless probed. In-memory
-        -- prefs only — no SavePrefs, so this never touches disk.
-        --   Stop: a manual launch asks us to exit (value changed from the
-        --         snapshot taken above).
-        --   Probe: a launcher asking "are you alive" — echo the token into
-        --         ProbeAck once, when it changes.
-        --   Owner: a foreign token means a launch claimed the bridge while
-        --         we were busy — bow out instead of running a second loop.
+        -- Handshake checks ~2x/sec (10 ticks of the 50 ms wait); every bound
+        -- fusion: call is marshalled through Resolve's UI event queue, so the
+        -- idle loop does as little as possible and writes nothing unless probed.
         pref_tick = pref_tick + 1
         if fusion and pref_tick >= 10 then
             pref_tick = 0
-            local stop_ok, stop = pcall(fusion.GetPrefs, fusion, "Global.AutoSubsBridge.Stop")
+            local stop_ok, stop = pcall(fusion.GetPrefs, fusion, BRIDGE_PREFS .. "Stop")
             if stop_ok and type(stop) == "string" and stop ~= "" and stop ~= stop_snapshot then
                 quitServer = true
             end
-            local probe_ok, probe = pcall(fusion.GetPrefs, fusion, "Global.AutoSubsBridge.Probe")
+            local probe_ok, probe = pcall(fusion.GetPrefs, fusion, BRIDGE_PREFS .. "Probe")
             if probe_ok and type(probe) == "string" and probe ~= "" and probe ~= last_probe then
                 last_probe = probe
-                pcall(fusion.SetPrefs, fusion, "Global.AutoSubsBridge.ProbeAck", probe)
+                pcall(fusion.SetPrefs, fusion, BRIDGE_PREFS .. "ProbeAck", probe)
             end
-            local own_ok, owner = pcall(fusion.GetPrefs, fusion, "Global.AutoSubsBridge.Owner")
+            local own_ok, owner = pcall(fusion.GetPrefs, fusion, BRIDGE_PREFS .. "Owner")
             if own_ok and type(owner) == "string" and owner ~= "" and owner ~= instance_id then
                 quitServer = true
             end
         end
 
-        if bmd.fileexists(REQUEST_FILE) then
-            -- nil on a half-written/garbage file: just retry next tick
-            local chunk = loadfile(REQUEST_FILE)
-            local ok, req = false, nil
-            if chunk then
-                ok, req = pcall(chunk)
-            end
-            if ok and type(req) == "table" and type(req.id) == "string"
-                and req.id ~= AUTOSUBS_LAST_REQUEST_ID then
+        if not quitServer and bmd.fileexists(REQUEST_FILE) then
+            local req = read_request(REQUEST_FILE)
+            if req and req.id ~= AUTOSUBS_LAST_REQUEST_ID then
                 AUTOSUBS_LAST_REQUEST_ID = req.id
-
-                -- Request ids are unix_millis * 1000 + counter, and Rust only
-                -- writes a request after the previous response, so a
-                -- legitimate request is always fresh — unless it queued in
-                -- the mailbox behind a handler that outlived its app-side
-                -- timeout, which can park it for over a minute. Anything
-                -- older than 120 s is a leftover (e.g. an Exit from a
-                -- previous app run): record it as handled without acking or
-                -- responding.
+                -- Request ids are unix_millis * 1000 + counter. A request
+                -- older than 120 s is a leftover (e.g. an Exit from a previous
+                -- app run): mark it handled without acking or responding.
                 local req_millis = tonumber(req.id)
                 local stale = req_millis ~= nil
                     and (os.time() * 1000 - math.floor(req_millis / 1000) > 120000)
                 if stale then
-                    print("[AutoSubs Server] Ignoring stale request id " .. req.id)
+                    print("[CaptionCentre Server] Ignoring stale request id " .. req.id)
                 else
                     -- Ack before claiming: the ack is the app's only liveness
-                    -- signal on a short deadline, while the claim costs
-                    -- several marshaled prefs round trips plus a settle wait,
-                    -- so answering "seen" first keeps a congested Resolve UI
-                    -- queue from looking like a dead bridge.
+                    -- signal on a short deadline.
                     bridge_ack(req.id)
-
                     if bridge_claim(req.id, instance_id) then
-                        local data, _, jerr = json.decode(req.body, 1, nil)
-
-                        local body = nil
-                        local success, err = pcall(function()
-                            if data ~= nil then
-                                local handler = handlers[data.func]
-                                if handler then
-                                    print("[AutoSubs Server] " .. tostring(data.func))
-                                    local result, control = handler(data)
-                                    body = safe_json(result == nil and { message = "OK" } or result)
-                                    if control then
-                                        quitServer = control.quit or quitServer
-                                        shouldReload = control.reload or shouldReload
-                                        -- Wind down a raced duplicate too: it
-                                        -- would otherwise outlive an Exit.
-                                        if control.quit and fusion then
-                                            pcall(fusion.SetPrefs, fusion,
-                                                "Global.AutoSubsBridge.Stop",
-                                                tostring(os.time()) .. " " .. tostring({}))
-                                        end
-                                    end
-                                else
-                                    print("Invalid function name: " .. tostring(data.func))
-                                    body = safe_json({ error = true, message = "Invalid function name",
-                                        func = data.func })
-                                end
-                            else
-                                body = safe_json({ message = "Invalid JSON data" })
-                                print("Invalid JSON data: " .. tostring(jerr))
-                            end
-                        end)
-
-                        -- Ensure we always return a body
-                        if body == nil then
-                            body = safe_json({ message = "OK" })
-                        end
-
-                        if not success then
-                            local errMsg = tostring(err)
-                            body = safe_json({
-                                error = true,
-                                message = "Server handler failed",
-                                detail = errMsg,
-                                func = data and data.func or nil
-                            })
-                            print("[AutoSubs Server] handler error (" ..
-                                tostring(data and data.func or "<unknown>") .. "): " .. errMsg)
-                        end
-
-                        bridge_respond(req.id, body)
+                        local quit, reload = handle_request(req, instance_id)
+                        quitServer = quitServer or quit
+                        shouldReload = shouldReload or reload
                     end
-                    -- A lost claim means a racing loop owns the request and
-                    -- will respond; the id is already marked handled either
-                    -- way, so it won't be re-claimed every tick.
                 end
             end
         end
-        bmd.wait(0.05)
+        if not quitServer then
+            bmd.wait(0.05)
+        end
     end
 
     -- Leaving the loop (Stop takeover or Exit): clear the handshake keys so a
-    -- waiting manual launch can proceed and nothing sees a stale heartbeat —
-    -- but only while we still own the bridge, or a busy loop that lost a
-    -- takeover would erase the winner's heartbeat on its way out. A reload
-    -- keeps ownership: the new incarnation is the same owner, and clearing it
-    -- would let a launch mid-reload claim the bridge and double the loops.
+    -- waiting manual launch can proceed — but only while we still own the
+    -- bridge, or a busy loop that lost a takeover would erase the winner's
+    -- state on its way out. A reload keeps ownership.
     if fusion then
-        local owner_ok, owner = pcall(fusion.GetPrefs, fusion, "Global.AutoSubsBridge.Owner")
+        local owner_ok, owner = pcall(fusion.GetPrefs, fusion, BRIDGE_PREFS .. "Owner")
         if not owner_ok or type(owner) ~= "string" or owner == "" or owner == instance_id then
-            pcall(fusion.SetPrefs, fusion, "Global.AutoSubsBridge.Stop", "")
-            pcall(fusion.SetPrefs, fusion, "Global.AutoSubsBridge.Probe", "")
-            pcall(fusion.SetPrefs, fusion, "Global.AutoSubsBridge.ProbeAck", "")
+            pcall(fusion.SetPrefs, fusion, BRIDGE_PREFS .. "Stop", "")
+            pcall(fusion.SetPrefs, fusion, BRIDGE_PREFS .. "Probe", "")
+            pcall(fusion.SetPrefs, fusion, BRIDGE_PREFS .. "ProbeAck", "")
             if not shouldReload then
-                pcall(fusion.SetPrefs, fusion, "Global.AutoSubsBridge.Heartbeat", "0")
-                pcall(fusion.SetPrefs, fusion, "Global.AutoSubsBridge.Owner", "")
+                pcall(fusion.SetPrefs, fusion, BRIDGE_PREFS .. "Owner", "")
             end
         end
     end
 
-    print("Shutting down AutoSubs server...")
-
     if shouldReload then
-        print("[AutoSubs Server] Hot-reloading autosubs_core...")
-
-        -- Always reload from the resources directory this server was started with,
-        -- so a caller cannot ask us to execute Lua from an arbitrary path.
-        local reload_resources_path = resources_path
-        local reload_executable_path = main_app
-
-        local new_modules_path = join_path(reload_resources_path, "modules")
-        local new_core_path = join_path(new_modules_path, "autosubs_core.lua")
-
-        -- Clear cached modules BEFORE running the new chunk so it re-requires
-        -- fresh copies instead of binding the old cached modules. The running
-        -- server keeps its own locals, so the fallbacks below still work.
-        for _, name in ipairs({
-            "autosubs_core", "resolve_env", "caption_template_version",
-            "caption_style", "font_fallback", "dkjson", "version",
-            "timecode", "bootstrap"
-        }) do
-            AutoSubs_loaded[name] = nil
+        print("[CaptionCentre Server] Reloading with the newly installed version...")
+        if reload_from_installed_bundle() then
+            return
         end
-
-        local new_core_chunk, load_err = loadfile(new_core_path)
-        if not new_core_chunk then
-            print("[AutoSubs Server] Failed to load new autosubs_core.lua:", load_err)
-            print("[AutoSubs Server] Restarting previous server...")
-            return StartServer()
-        end
-
-        local new_core = new_core_chunk()
-        if type(new_core) ~= "table" or type(new_core.Init) ~= "function" then
-            print("[AutoSubs Server] New autosubs_core.lua did not return an AutoSubs table")
-            print("[AutoSubs Server] Restarting previous server...")
-            return StartServer()
-        end
-
-        local ok, init_err = pcall(new_core.Init, new_core, reload_executable_path, reload_resources_path, DEV_MODE,
-            false)
-        if not ok then
-            print("[AutoSubs Server] New server initialization failed:", init_err)
-            print("[AutoSubs Server] Restarting previous server...")
-            -- Drop the broken new module so a later reload can be retried.
-            AutoSubs_loaded["autosubs_core"] = nil
-            return StartServer()
-        end
-
-        -- Init tail-calls StartServer; if it returns we are done.
-        return
+        print("[CaptionCentre Server] Reload failed; continuing with the current version.")
+        return StartServer()
     end
 
-    print("Server shut down.")
+    print("[CaptionCentre Server] Bridge stopped.")
 end
 
 local AutoSubs = {
@@ -3117,7 +3114,9 @@ local AutoSubs = {
         DEV_MODE = dev_mode
         main_app = executable_path
         resources_path = resources_folder
-        REQUEST_FILE = join_path(AUTOSUBS_MAILBOX, "request.lua")
+        REQUEST_FILE = join_path(AUTOSUBS_MAILBOX, "request.txt")
+        ACK_FILE = join_path(AUTOSUBS_MAILBOX, "ack.txt")
+        RESPONSE_FILE = join_path(AUTOSUBS_MAILBOX, "response.txt")
 
         json = AutoSubs_require("dkjson")
         timecode = AutoSubs_require("timecode")

@@ -1,45 +1,73 @@
-//! File-mailbox bridge to the AutoSubs Lua server that runs inside DaVinci
-//! Resolve.
+//! File-mailbox bridge to the CaptionCentre Lua server that runs inside
+//! DaVinci Resolve.
 //!
-//! Resolve 21.1 (free edition) sandboxes the Lua state that runs
-//! Workspace > Scripts scripts: `io`, `ffi`, `package`, `require`,
-//! `os.execute` and `bmd.readdir` are all nil, so the old `ljsocket` HTTP
-//! server on port 56002 can no longer exist. Instead we use a file mailbox
-//! that works on every edition and platform:
+//! Resolve 21.1.2+ sandboxes the Lua state that runs Workspace > Scripts
+//! scripts: `io`, `ffi`, `require`, `loadfile`, `dofile`, `os.execute`,
+//! `fusion:SavePrefs` and the `bmd` file helpers are gone. What remains is
+//! `fusion:OpenFile(path, mode)` with `ReadLine` / `WriteLine`, which is enough
+//! for a line-based mailbox in both directions:
 //!
-//! * Rust -> Lua: we atomically write `request.lua` (a `return {...}` chunk
-//!   carrying an id and a JSON body) into a shared mailbox directory. The Lua
-//!   loop picks it up with `loadfile`.
-//! * Lua -> Rust: the Lua side calls `fusion:SetPrefs` + `SavePrefs()`, which
-//!   writes `Fusion.prefs` to disk immediately. We poll that file for an
-//!   `Ack = "<id>"` (request picked up) and `Response = "<id>:<base64 json>"`.
+//! * App -> Lua: we write `request.txt` to a temp file and rename it into place,
+//!   so Lua never sees a half-written request. Lua reads it line by line and
+//!   decodes the JSON with dkjson. Nothing in the request is ever executed as
+//!   Lua code.
+//! * Lua -> App: Lua writes `ack.txt` (request picked up) and `response.txt`.
+//!   Lua cannot rename files, so a reader can catch either file half-written;
+//!   every message therefore ends with a `CCEND <id>` line and is only accepted
+//!   once that line is present and the body parses.
 //!
-//! The mailbox directory is `<data_local_dir>/com.autosubs/resolve-bridge`
-//! (LOCALAPPDATA on Windows, ~/Library/Application Support on macOS,
-//! XDG_DATA_HOME or ~/.local/share on Linux), matching `bootstrap.lua`.
+//! Message format (one item per line, `\n` or `\r\n` endings):
+//!
+//! ```text
+//! CCREQ 1 <id> <chunks>      CCRESP 1 <id> <chunks>      CCACK 1 <id>
+//! <chunk 1>                  <chunk 1>                   CCEND <id>
+//! ...                        ...
+//! CCEND <id>                 CCEND <id>
+//! ```
+//!
+//! Request chunks are pieces of the compact JSON text (which never contains a
+//! raw newline), split at UTF-8 character boundaries and concatenated by Lua.
+//! Response chunks are ASCII: Lua escapes every byte >= 0x80 as a `\uE0xx`
+//! private-use marker, because strings from Resolve's API are ANSI code-page
+//! bytes on Windows while strings we sent are UTF-8; `restore_json_strings`
+//! maps the markers back and decodes each string on its own.
+//!
+//! The mailbox directory is `<data_local_dir>/com.captioncentre.app/resolve-bridge`
+//! (LOCALAPPDATA on Windows). The installed launcher has this path baked in
+//! (ANSI-safe, see resolve_scripts.rs) so the Lua side never rebuilds it.
 //!
 //! Requests are serialised behind a mutex because the mailbox holds a single
 //! request file at a time.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use base64::Engine;
 use once_cell::sync::Lazy;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Mutex;
 
-const RESOLVE_OFFLINE_MESSAGE: &str = "DaVinci Resolve is not running or the AutoSubs bridge is unavailable. \
-     Open DaVinci Resolve and run Workspace → Scripts → AutoSubs \
+/// Matched by the frontend (src/contexts/ResolveContext.tsx) — change both together.
+pub(crate) const RESOLVE_OFFLINE_MESSAGE: &str = "DaVinci Resolve is not running or the CaptionCentre bridge is unavailable. \
+     Open DaVinci Resolve and run Workspace → Scripts → CaptionCentre \
      (once per Resolve session).";
 
+pub(crate) const APP_DATA_DIR_NAME: &str = "com.captioncentre.app";
+pub(crate) const REQUEST_FILE: &str = "request.txt";
+pub(crate) const ACK_FILE: &str = "ack.txt";
+pub(crate) const RESPONSE_FILE: &str = "response.txt";
+
+/// Largest piece of request JSON per line. Lua reads one line per bound
+/// `ReadLine` call (each marshalled through Resolve's UI queue), so lines are
+/// kept long enough that even a large subtitle list is a few dozen calls.
+const REQUEST_CHUNK_BYTES: usize = 32 * 1024;
+
 /// How long to wait for the Lua side to ack a fresh request before declaring
-/// the bridge offline.
+/// the bridge offline. The loop polls every 50 ms.
 const ACK_TIMEOUT: Duration = Duration::from_secs(2);
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const POLL_INTERVAL: Duration = Duration::from_millis(40);
 
 /// While a previous handler is still running (Rust timed out on it but Lua
 /// kept going — it has no cancellation), a new request sits in the mailbox
@@ -49,19 +77,16 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const BUSY_HOLD: Duration = Duration::from_secs(10);
 
 /// An acked-but-unanswered request older than this is an abandoned leftover
-/// from a previous run, not a live handler — don't let it mask a dead
-/// bridge. Request ids encode their creation time (`unix_millis * 1000 +
-/// counter`), so the age is recoverable.
+/// from a previous run, not a live handler — don't let it mask a dead bridge.
+/// Request ids encode their creation time (`unix_millis * 1000 + counter`).
 const BUSY_ACK_MAX_AGE_MS: u64 = 120_000;
 
 /// Absolute cap on how long `request_in_flight` may postpone the offline
-/// verdict. A stale ack also survives a bridge that *died* mid-handler (a
-/// crash is the only way to get one — the loop always responds before it can
-/// exit), so extending per-poll without a ceiling would mask a dead bridge
-/// for up to BUSY_ACK_MAX_AGE_MS instead of detecting it promptly.
+/// verdict: the same evidence is left behind by a bridge that died
+/// mid-handler, so extending without a ceiling would mask a dead bridge.
 const MAX_BUSY_WAIT: Duration = Duration::from_secs(60);
 
-/// Serialises mailbox requests: only one request.lua exists at a time.
+/// Serialises mailbox requests: only one request file exists at a time.
 static REQUEST_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -71,7 +96,7 @@ pub struct ResolveBridgeArgs {
     pub payload: serde_json::Value,
     /// Optional override of the default request timeout (seconds). Defaults
     /// to 180 seconds because `ExportAudio` etc. can stall Resolve's
-    /// scripting API for many seconds before returning, especially on Windows.
+    /// scripting API for many seconds before returning.
     #[serde(default, rename = "timeoutSecs")]
     pub timeout_secs: Option<u64>,
 }
@@ -89,16 +114,16 @@ fn next_request_id() -> String {
     (unix_millis() * 1000 + counter).to_string()
 }
 
-/// `<data_local_dir>/com.autosubs/resolve-bridge`, matching the Lua side.
+/// `<data_local_dir>/com.captioncentre.app/resolve-bridge`, matching the launcher.
 pub(crate) fn mailbox_dir() -> Result<PathBuf, String> {
     dirs::data_local_dir()
-        .map(|d| d.join("com.autosubs").join("resolve-bridge"))
+        .map(|d| d.join(APP_DATA_DIR_NAME).join("resolve-bridge"))
         .ok_or_else(|| "could not determine the local data directory".to_string())
 }
 
-/// Per-user Resolve support directory — the parent of `Fusion/Profiles` (where
-/// we read prefs) and `Fusion/Scripts` (where resolve_scripts.rs installs the
-/// launcher). None when Resolve's layout can't be determined.
+/// Per-user Resolve support directory — the parent of `Fusion/Scripts`, where
+/// resolve_scripts.rs installs the launcher. None when Resolve's layout can't
+/// be determined.
 pub(crate) fn fusion_support_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
@@ -122,70 +147,96 @@ pub(crate) fn fusion_support_dir() -> Option<PathBuf> {
     }
 }
 
-/// Locate `Fusion/Profiles/*/Fusion.prefs`, most recently modified wins.
-pub(crate) fn fusion_prefs_path() -> Option<PathBuf> {
-    let profiles = fusion_support_dir()?.join("Fusion").join("Profiles");
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    for entry in fs::read_dir(profiles).ok()?.flatten() {
-        let prefs = entry.path().join("Fusion.prefs");
-        if !prefs.is_file() {
-            continue;
-        }
-        let modified = prefs
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        if best.as_ref().map(|(t, _)| modified > *t).unwrap_or(true) {
-            best = Some((modified, prefs));
-        }
+/// Largest index `<= max` that is a char boundary of `s`.
+fn floor_char_boundary(s: &str, max: usize) -> usize {
+    if max >= s.len() {
+        return s.len();
     }
-    best.map(|(_, p)| p)
+    let mut i = max;
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
 }
 
-/// Build the request chunk: `return { id = "<id>", body = [==[<json>]==] }`
-/// where the long-bracket level is the smallest `n` such that `]` + `=`*n +
-/// `]` does not appear in the body.
+/// Build the request file text (see the module docs for the format).
 fn encode_request(id: &str, body: &str) -> String {
-    let mut level = 1usize;
-    loop {
-        let closing = format!("]{}]", "=".repeat(level));
-        if !body.contains(&closing) {
-            break;
+    debug_assert!(!body.contains('\n') && !body.contains('\r'));
+    let mut chunks = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        let mut end = floor_char_boundary(rest, REQUEST_CHUNK_BYTES);
+        if end == 0 {
+            // A single char wider than the chunk size cannot happen with a
+            // 32 KiB chunk; guard anyway so we never loop forever.
+            end = rest.chars().next().map(char::len_utf8).unwrap_or(rest.len());
         }
-        level += 1;
+        chunks.push(&rest[..end]);
+        rest = &rest[end..];
     }
-    let eq = "=".repeat(level);
-    format!("return {{ id = \"{}\", body = [{}[{}]{}] }}", id, eq, body, eq)
+    let mut out = String::with_capacity(body.len() + 64 + chunks.len());
+    out.push_str(&format!("CCREQ 1 {} {}\n", id, chunks.len()));
+    for chunk in &chunks {
+        out.push_str(chunk);
+        out.push('\n');
+    }
+    out.push_str(&format!("CCEND {}\n", id));
+    out
 }
 
-/// Extract the value of `key = "..."` assignments from the prefs file text.
-/// The key must start at a word boundary (the preceding char is not part of
-/// an identifier) so e.g. `PlaybackAck` can't match `Ack`. Returns the last
-/// match so a stale earlier section can't win.
-pub(crate) fn pref_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("{} = \"", key);
-    let mut result = None;
-    let mut offset = 0;
-    while let Some(pos) = text[offset..].find(&needle) {
-        let abs = offset + pos;
-        let boundary = abs == 0
-            || !matches!(text.as_bytes()[abs - 1], b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'_');
-        let start = abs + needle.len();
-        match text[start..].find('"') {
-            Some(len) => {
-                if boundary {
-                    result = Some(&text[start..start + len]);
-                }
-                offset = start + len;
-            }
-            None => break,
-        }
+/// A complete message read from `ack.txt` / `response.txt`.
+#[derive(Debug, PartialEq)]
+struct Message {
+    kind: String,
+    id: String,
+    body: String,
+}
+
+/// Parse a Lua-written message. Returns None while the file is incomplete
+/// (no matching `CCEND` line yet) or malformed, so the caller keeps polling.
+/// Anything after the `CCEND` line is ignored: if a platform's `OpenFile`
+/// write mode ever failed to truncate, older trailing bytes stay harmless.
+fn parse_message(text: &str) -> Option<Message> {
+    let mut lines = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
+    let header = lines.next()?;
+    let mut parts = header.split(' ');
+    let kind = parts.next()?;
+    if parts.next()? != "1" {
+        return None;
     }
-    result
+    let id = parts.next()?;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let chunk_count: usize = match kind {
+        "CCACK" => 0,
+        "CCRESP" => parts.next()?.parse().ok()?,
+        _ => return None,
+    };
+    let mut body = String::new();
+    for _ in 0..chunk_count {
+        body.push_str(lines.next()?);
+    }
+    let end = lines.next()?;
+    if end != format!("CCEND {}", id) {
+        return None;
+    }
+    Some(Message {
+        kind: kind.to_string(),
+        id: id.to_string(),
+        body,
+    })
+}
+
+fn read_message(path: &Path) -> Option<Message> {
+    // Bytes, not a strict UTF-8 read: everything Lua writes is ASCII, and a
+    // lossy decode keeps a corrupted file from looking like an I/O error.
+    let bytes = fs::read(path).ok()?;
+    parse_message(&String::from_utf8_lossy(&bytes))
 }
 
 /// Base of the `\uE0xx` private-use markers the Lua side writes for every
-/// byte ≥0x80 in a response (see `bridge_respond` in autosubs_core.lua).
+/// byte >= 0x80 in a response (see `bridge_respond` in autosubs_core.lua).
 const BYTE_MARKER_BASE: u32 = 0xE000;
 
 fn is_byte_marker(c: char) -> bool {
@@ -222,9 +273,7 @@ fn restore_json_string(s: &str) -> String {
 fn restore_json_strings(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::String(s) => *s = restore_json_string(s),
-        serde_json::Value::Array(items) => {
-            items.iter_mut().for_each(restore_json_strings)
-        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(restore_json_strings),
         serde_json::Value::Object(map) => {
             for (key, mut val) in std::mem::take(map) {
                 restore_json_strings(&mut val);
@@ -264,79 +313,56 @@ fn ansi_to_string(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// Decode a `<id>:<base64 json>` response value. Returns the JSON body only
-/// when it is valid base64 and parseable JSON — anything else means we
-/// caught the prefs file half-written and should keep polling. The Lua side
-/// escapes every byte ≥0x80 as a \uE0xx marker, so payloads are pure ASCII
-/// and always parse; restore_json_strings maps the markers back and decodes
-/// each string UTF-8-or-ANSI. Loops started before that change can still
-/// emit raw ANSI bytes — a lossy parse keeps them answering (names may
-/// garble) instead of timing out and looking like a dead bridge.
-fn decode_response<'a>(value: &'a str, id: &str) -> Option<Result<String, String>> {
-    let (rid, encoded) = value.split_once(':')?;
-    if rid != id {
-        return None;
-    }
-    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
-    match serde_json::from_slice::<serde_json::Value>(&bytes) {
-        Ok(mut json) => {
-            restore_json_strings(&mut json);
-            serde_json::to_string(&json).ok().map(Ok)
-        }
-        Err(_) => {
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            serde_json::from_str::<serde_json::Value>(&text).ok()?;
-            Some(Ok(text))
-        }
-    }
+/// Turn a complete response body into the JSON text handed to the frontend.
+/// None means the body is not valid JSON (keep polling: we may have read a
+/// file another writer was replacing).
+fn decode_response_body(body: &str) -> Option<String> {
+    let mut json: serde_json::Value = serde_json::from_str(body).ok()?;
+    restore_json_strings(&mut json);
+    serde_json::to_string(&json).ok()
 }
 
-/// True when the prefs file shows the Lua loop alive but busy: an `Ack` for
-/// a different, still-recent request id with no matching `Response` yet —
-/// i.e. a handler is in flight. This happens when a caller's timeout fired
-/// while its handler kept running (the template scan on a large media pool
-/// can outlive the frontend's patience by tens of seconds); the loop will
-/// pick our request up when it finishes. A very old acked-but-unanswered id
-/// is an abandoned leftover, not evidence of life.
-fn request_in_flight(text: &str, id: &str) -> bool {
-    let Some(ack) = pref_value(text, "Ack") else {
+/// True when the mailbox shows the Lua loop alive but busy: an ack for a
+/// different, still-recent request id with no matching response yet — i.e. a
+/// handler is in flight. This happens when a caller's timeout fired while its
+/// handler kept running; the loop picks our request up when it finishes. A
+/// very old acked-but-unanswered id is an abandoned leftover, not evidence of
+/// life.
+fn request_in_flight(ack: Option<&Message>, response: Option<&Message>, id: &str) -> bool {
+    let Some(ack) = ack else {
         return false;
     };
-    if ack == id {
+    if ack.id == id {
         return false;
     }
-    let Ok(encoded) = ack.parse::<u64>() else {
+    let Ok(encoded) = ack.id.parse::<u64>() else {
         return false;
     };
     if unix_millis().saturating_sub(encoded / 1000) > BUSY_ACK_MAX_AGE_MS {
         return false;
     }
-    match pref_value(text, "Response") {
-        Some(value) => decode_response(value, ack).is_none(),
-        None => true,
-    }
+    !response.is_some_and(|r| r.id == ack.id)
 }
 
 /// If the payload carries a string `filePath`, read that file and attach the
-/// parsed JSON as `subtitleData` (the sandboxed Lua side cannot read files).
+/// parsed JSON as `subtitleData` (the sandboxed Lua side cannot read arbitrary
+/// files reliably).
 fn attach_subtitle_data(payload: &mut serde_json::Value) -> Result<(), String> {
     let file_path = match payload.get("filePath").and_then(|v| v.as_str()) {
         Some(p) => p.to_string(),
         None => return Ok(()),
     };
-    let text = fs::read_to_string(&file_path).map_err(|e| {
-        format!("could not read subtitle file {}: {}", file_path, e)
-    })?;
-    let data: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
-        format!("could not parse subtitle file {}: {}", file_path, e)
-    })?;
+    let text = fs::read_to_string(&file_path)
+        .map_err(|e| format!("could not read subtitle file {}: {}", file_path, e))?;
+    let data: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("could not parse subtitle file {}: {}", file_path, e))?;
     payload["subtitleData"] = data;
     Ok(())
 }
 
-fn delete_request_file(path: &std::path::Path) {
-    // Retry a few times: on Windows the delete can fail while Lua still has
-    // the file open.
+fn remove_with_retry(path: &Path) {
+    // Retry a few times: on Windows the delete fails while Lua still has the
+    // file open for a ReadLine/WriteLine.
     for _ in 0..5 {
         if fs::remove_file(path).is_ok() || !path.exists() {
             return;
@@ -357,41 +383,44 @@ pub async fn send_resolve_payload(
     let dir = mailbox_dir()?;
     fs::create_dir_all(&dir)
         .map_err(|e| format!("could not create mailbox directory {}: {}", dir.display(), e))?;
-    let request_path = dir.join("request.lua");
+    let request_path = dir.join(REQUEST_FILE);
     // Drop any stale request left over from a previous app run.
-    delete_request_file(&request_path);
+    remove_with_retry(&request_path);
 
     attach_subtitle_data(&mut payload)?;
 
     let id = next_request_id();
+    // serde_json escapes control characters, so compact output has no raw
+    // newline — the request body always fits the line format.
     let body = serde_json::to_string(&payload)
         .map_err(|e| format!("could not serialize resolve payload: {}", e))?;
-    let chunk = encode_request(&id, &body);
+    let text = encode_request(&id, &body);
 
     // Write-then-rename so Lua never sees a half-written request.
-    let tmp_path = dir.join("request.lua.tmp");
-    fs::write(&tmp_path, &chunk)
+    let tmp_path = dir.join("request.tmp");
+    fs::write(&tmp_path, text.as_bytes())
         .map_err(|e| format!("could not write mailbox request: {}", e))?;
     fs::rename(&tmp_path, &request_path)
         .map_err(|e| format!("could not publish mailbox request: {}", e))?;
 
-    let result = wait_for_response(&id, timeout).await;
-    delete_request_file(&request_path);
+    let result = wait_for_response(&dir, &id, timeout).await;
+    remove_with_retry(&request_path);
     result
 }
 
-/// Delete a leftover `request.lua`/`request.lua.tmp` (e.g. the Exit written
-/// by `post_resolve_exit` just before the app quit) so a freshly launched
-/// Lua script can't replay it. Called once at app startup.
+/// Delete a leftover request (e.g. the Exit written just before the app quit)
+/// so a freshly launched Lua loop can't replay it. Called once at app startup.
 pub fn clear_stale_request() {
     if let Ok(dir) = mailbox_dir() {
-        let _ = fs::remove_file(dir.join("request.lua"));
-        let _ = fs::remove_file(dir.join("request.lua.tmp"));
+        for name in [REQUEST_FILE, "request.tmp"] {
+            let _ = fs::remove_file(dir.join(name));
+        }
     }
 }
 
-async fn wait_for_response(id: &str, timeout: Duration) -> Result<String, String> {
-    let prefs_path = fusion_prefs_path().ok_or_else(|| RESOLVE_OFFLINE_MESSAGE.to_string())?;
+async fn wait_for_response(dir: &Path, id: &str, timeout: Duration) -> Result<String, String> {
+    let ack_path = dir.join(ACK_FILE);
+    let response_path = dir.join(RESPONSE_FILE);
 
     let deadline = Instant::now() + timeout;
     let busy_cap = Instant::now() + MAX_BUSY_WAIT;
@@ -399,32 +428,20 @@ async fn wait_for_response(id: &str, timeout: Duration) -> Result<String, String
     let mut acked = false;
 
     loop {
-        // Read bytes, not a UTF-8 string: Resolve writes prefs in the user's
-        // ANSI code page on Windows, so a non-ASCII profile path makes the
-        // file invalid UTF-8 and a strict read would report a healthy bridge
-        // as offline forever. Every key and value we parse is ASCII.
-        if let Ok(bytes) = fs::read(&prefs_path) {
-            let text = String::from_utf8_lossy(&bytes);
-            if let Some(value) = pref_value(&text, "Response") {
-                if let Some(result) = decode_response(value, id) {
-                    return result;
-                }
+        let response = read_message(&response_path).filter(|m| m.kind == "CCRESP");
+        if let Some(resp) = response.as_ref().filter(|m| m.id == id) {
+            if let Some(body) = decode_response_body(&resp.body) {
+                return Ok(body);
             }
-            if !acked {
-                if let Some(ack) = pref_value(&text, "Ack") {
-                    if ack == id {
-                        acked = true;
-                    }
-                }
-                // An ack for a different request with no response yet means
-                // the loop is busy inside a handler, not dead — our request
-                // is next in line. Keep waiting instead of reporting a false
-                // disconnect, but never past busy_cap: the same evidence is
-                // left behind when the bridge dies mid-handler, so an
-                // unbounded extension would mask a dead bridge too.
-                if request_in_flight(&text, id) {
-                    ack_deadline = (Instant::now() + BUSY_HOLD).min(busy_cap);
-                }
+        }
+        if !acked {
+            let ack = read_message(&ack_path).filter(|m| m.kind == "CCACK");
+            if ack.as_ref().is_some_and(|m| m.id == id) {
+                acked = true;
+            } else if request_in_flight(ack.as_ref(), response.as_ref(), id) {
+                // The loop is busy inside an earlier handler; our request is
+                // next in line. Keep waiting, but never past busy_cap.
+                ack_deadline = (Instant::now() + BUSY_HOLD).min(busy_cap);
             }
         }
 
@@ -432,8 +449,8 @@ async fn wait_for_response(id: &str, timeout: Duration) -> Result<String, String
         if now >= deadline {
             return Err(format!(
                 "DaVinci Resolve did not respond within {} seconds. \
-                 It may be busy or unresponsive — try again, or restart the \
-                 AutoSubs script in Resolve.",
+                 It may be busy or unresponsive — try again, or run \
+                 Workspace → Scripts → CaptionCentre in Resolve again.",
                 timeout.as_secs()
             ));
         }
@@ -454,8 +471,7 @@ pub async fn resolve_bridge(args: ResolveBridgeArgs) -> Result<String, String> {
 }
 
 /// Queries the Resolve server for its version. Returns `None` if the server
-/// is reachable but does not report a version (i.e. it predates the
-/// `GetVersion` endpoint).
+/// is reachable but does not report a version.
 pub async fn resolve_server_version() -> Result<Option<String>, String> {
     let body = send_resolve_payload(json!({"func": "GetVersion"}), Duration::from_secs(2)).await?;
     let parsed: serde_json::Value = serde_json::from_str(&body)
@@ -466,9 +482,9 @@ pub async fn resolve_server_version() -> Result<Option<String>, String> {
         .map(|s| s.to_string()))
 }
 
-/// Asks the running Resolve server to hot-reload itself from the updated
-/// application resources. The server writes its response before it reloads,
-/// so this returns as soon as the request completes.
+/// Asks the running Resolve server to reload itself from the freshly installed
+/// launcher. The server writes its response before it reloads, so this
+/// returns as soon as the request completes.
 pub async fn reload_resolve_server() -> Result<(), String> {
     send_resolve_payload(json!({"func": "ReloadServer"}), Duration::from_secs(3)).await?;
     Ok(())
@@ -478,93 +494,124 @@ pub async fn reload_resolve_server() -> Result<(), String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn encode_request_picks_safe_long_bracket_level() {
-        // Simple body: level 1 ([=[ ... ]=]) suffices; note "]]" inside the
-        // body must not close the string.
-        let out = encode_request("42", "{\"a\":1}");
-        assert_eq!(out, "return { id = \"42\", body = [=[{\"a\":1}]=] }");
-
-        // Body containing "]]" is still fine at level 1 (only "]=]" closes).
-        let out = encode_request("1", "x]]y");
-        assert!(out.contains("[=[x]]y]=]"));
-
-        // Body containing "]=]" forces level 2.
-        let out = encode_request("2", "a]=]b");
-        assert!(out.contains("[==[a]=]b]==]"));
-
-        // Body containing "]=]" and "]==]" forces level 3.
-        let out = encode_request("3", "a]=]b]==]c");
-        assert!(out.contains("[===[a]=]b]==]c]===]"));
+    fn resp(id: &str, chunks: &[&str]) -> String {
+        let mut s = format!("CCRESP 1 {} {}\r\n", id, chunks.len());
+        for c in chunks {
+            s.push_str(c);
+            s.push_str("\r\n");
+        }
+        s.push_str(&format!("CCEND {}\r\n", id));
+        s
     }
 
     #[test]
-    fn pref_value_finds_last_assignment() {
-        let text = "Ack = \"1\"\nPlaybackAck = \"9\"\nResponse = \"2:e30=\"\nAck = \"3\"";
-        assert_eq!(pref_value(text, "Ack"), Some("3"));
-        assert_eq!(pref_value(text, "Response"), Some("2:e30="));
-        assert_eq!(pref_value(text, "Missing"), None);
+    fn encode_request_single_and_chunked() {
+        assert_eq!(
+            encode_request("42", "{\"a\":1}"),
+            "CCREQ 1 42 1\n{\"a\":1}\nCCEND 42\n"
+        );
+        assert_eq!(encode_request("7", ""), "CCREQ 1 7 0\nCCEND 7\n");
+
+        // Large body with multibyte characters straddling chunk boundaries:
+        // chunks must split on char boundaries and concatenate back exactly.
+        let body = format!("{{\"t\":\"{}\"}}", "é日😀x".repeat(20_000));
+        let text = encode_request("9", &body);
+        let lines: Vec<&str> = text.lines().collect();
+        let n: usize = lines[0].rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(n > 1);
+        assert_eq!(lines.len(), n + 2);
+        assert!(lines[1..=n].iter().all(|l| l.len() <= REQUEST_CHUNK_BYTES));
+        assert_eq!(lines[1..=n].concat(), body);
+        assert_eq!(lines[n + 1], "CCEND 9");
     }
 
     #[test]
-    fn decode_response_validates_id_and_json() {
-        let good = base64::engine::general_purpose::STANDARD.encode("{\"ok\":true}");
-        let v = format!("7:{}", good);
-        assert_eq!(decode_response(&v, "7").unwrap().unwrap(), "{\"ok\":true}");
-        // wrong id -> ignored
-        assert!(decode_response(&v, "8").is_none());
-        // invalid base64 -> keep polling
-        assert!(decode_response("7:%%%not-base64%%%", "7").is_none());
-        // valid base64 but not JSON -> keep polling
-        let not_json = base64::engine::general_purpose::STANDARD.encode("hello");
-        assert!(decode_response(&format!("7:{}", not_json), "7").is_none());
-        // non-UTF-8 bytes (ANSI code page) -> transcoded, still parses
-        let ansi = base64::engine::general_purpose::STANDARD.encode(b"{\"ok\":\"\xC0\"}");
-        assert!(decode_response(&format!("7:{}", ansi), "7").is_some());
+    fn parse_message_accepts_only_complete_messages() {
+        let full = resp("5", &["{\"ok\":", "true}"]);
+        let m = parse_message(&full).unwrap();
+        assert_eq!((m.kind.as_str(), m.id.as_str(), m.body.as_str()), ("CCRESP", "5", "{\"ok\":true}"));
+
+        // Every strict prefix is incomplete -> keep polling.
+        for cut in 0..full.len() - 2 {
+            assert!(parse_message(&full[..cut]).is_none(), "prefix {cut} accepted");
+        }
+        // Trailing bytes after CCEND (a non-truncating overwrite) are ignored.
+        let with_tail = format!("{}older-junk\r\nmore", full);
+        assert_eq!(parse_message(&with_tail).unwrap().body, "{\"ok\":true}");
+        // Mismatched end id, wrong version, non-numeric id are rejected.
+        assert!(parse_message("CCRESP 1 5 1\n{}\nCCEND 6\n").is_none());
+        assert!(parse_message("CCRESP 2 5 1\n{}\nCCEND 5\n").is_none());
+        assert!(parse_message("CCRESP 1 x5 1\n{}\nCCEND x5\n").is_none());
+        // Ack messages.
+        let ack = parse_message("CCACK 1 77\nCCEND 77\n").unwrap();
+        assert_eq!((ack.kind.as_str(), ack.id.as_str()), ("CCACK", "77"));
+        assert!(parse_message("CCACK 1 77\n").is_none());
     }
 
     #[test]
-    fn decode_response_restores_escaped_bytes() {
-        // The Lua side escapes every byte ≥0x80 as \uE0xx. A UTF-8 string's
-        // bytes decode back to UTF-8; ANSI bytes fall back to the ANSI decode
+    fn decode_response_body_restores_escaped_bytes() {
+        // The Lua side escapes every byte >= 0x80 as \uE0xx. UTF-8 bytes
+        // decode back to UTF-8; ANSI bytes fall back to the ANSI decode
         // (chars on Windows, U+FFFD elsewhere).
-        let doc = "{\"a\":\"\\uE0C3\\uE0A9\",\"b\":\"\\uE0C0\\uE0D1\\uE0D2\"}";
-        let v = format!("7:{}", base64::engine::general_purpose::STANDARD.encode(doc));
-        let text = decode_response(&v, "7").unwrap().unwrap();
+        let doc = "{\"a\":\"caf\\uE0C3\\uE0A9\",\"b\":\"\\uE0C0\\uE0D1\\uE0D2\"}";
+        let text = decode_response_body(doc).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed["a"], "caf\u{e9}");
         assert!(parsed["b"].is_string());
-        // Unmarked non-ASCII strings (UTF-8 written by an older loop) pass
-        // through untouched.
+        // Unmarked non-ASCII strings pass through untouched.
         assert_eq!(restore_json_string("caf\u{e9}"), "caf\u{e9}");
+        // Not JSON -> keep polling.
+        assert!(decode_response_body("{\"a\":").is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn ansi_bytes_decode_as_code_page() {
+        // 0xE9 is "é" in Windows-1252 (the code page on English/Western
+        // European systems); on other code pages it still decodes to one char.
+        let doc = "{\"name\":\"Caf\\uE0E9\"}";
+        let parsed: serde_json::Value =
+            serde_json::from_str(&decode_response_body(doc).unwrap()).unwrap();
+        assert_eq!(parsed["name"].as_str().unwrap().chars().count(), 4);
     }
 
     #[test]
     fn request_in_flight_detects_busy_loop() {
-        // A recent request id (unix_millis * 1000 + counter) that was acked
-        // but has no response: the loop is inside its handler.
+        let msg = |kind: &str, id: &str| Message {
+            kind: kind.into(),
+            id: id.into(),
+            body: String::new(),
+        };
         let busy_id = (unix_millis() * 1000).to_string();
         let ours = "999";
-        let text = format!("Ack = \"{}\"\n", busy_id);
-        assert!(request_in_flight(&text, ours));
-
+        // Acked by the loop, no response yet: a handler is running.
+        assert!(request_in_flight(Some(&msg("CCACK", &busy_id)), None, ours));
         // A response for that id means the handler finished.
-        let done = base64::engine::general_purpose::STANDARD.encode("{}");
-        let text = format!("Ack = \"{}\"\nResponse = \"{}:{}\"", busy_id, busy_id, done);
-        assert!(!request_in_flight(&text, ours));
-
+        assert!(!request_in_flight(
+            Some(&msg("CCACK", &busy_id)),
+            Some(&msg("CCRESP", &busy_id)),
+            ours
+        ));
         // Our own ack is not "someone else is busy".
-        let text = format!("Ack = \"{}\"", ours);
-        assert!(!request_in_flight(&text, ours));
-
-        // An acked-but-unanswered request from long ago is an abandoned
-        // leftover, not a live handler.
+        assert!(!request_in_flight(Some(&msg("CCACK", ours)), None, ours));
+        // An acked-but-unanswered request from long ago is a leftover.
         let old_id = ((unix_millis() - 600_000) * 1000).to_string();
-        let text = format!("Ack = \"{}\"", old_id);
-        assert!(!request_in_flight(&text, ours));
+        assert!(!request_in_flight(Some(&msg("CCACK", &old_id)), None, ours));
+        // No ack at all is not evidence of life.
+        assert!(!request_in_flight(None, Some(&msg("CCRESP", "1")), ours));
+    }
 
-        // No ack at all, or an unparsable one, is not evidence of life.
-        assert!(!request_in_flight("Response = \"1:e30=\"", ours));
-        assert!(!request_in_flight("Ack = \"not-a-number\"", ours));
+    #[test]
+    fn mailbox_round_trip_through_files() {
+        let dir = std::env::temp_dir().join(format!("cc-bridge-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(RESPONSE_FILE);
+        // Half-written file (as Lua leaves it mid-WriteLine) is ignored...
+        fs::write(&path, "CCRESP 1 12 2\r\n{\"a\":\r\n").unwrap();
+        assert!(read_message(&path).is_none());
+        // ...and accepted once complete.
+        fs::write(&path, resp("12", &["{\"a\":", "1}"])).unwrap();
+        assert_eq!(read_message(&path).unwrap().body, "{\"a\":1}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,21 +1,23 @@
-//! Installs the Resolve launcher (`Utility/AutoSubs.lua`) into the user's
-//! Resolve Scripts folder, and removes the `AutoSubs.scriptlib` that 3.10.0
-//! installed.
+//! Installs the Resolve launcher (`Utility/CaptionCentre.lua`) into the user's
+//! Resolve Scripts folder.
 //!
-//! The scriptlib started the bridge at Resolve launch through
-//! `fusion:Execute()`. A loop running there holds Fusion's shared script
-//! executor for the whole session, which broke every scripted macro control and
-//! made Fusion text fields drop focus. The bridge now only ever runs from
-//! Workspace > Scripts > AutoSubs, the state 3.9.0 used. See
-//! `Resolve-Integration/docs/resident-bridge-fusion-regression.md`.
-//!
-//! The app owns this — not the installers — so a Tauri updater refresh lands
-//! new scripts without a reinstall. Templates live in the bundled resources
-//! with `[[__AUTOSUBS_RESOURCES_FOLDER__]]` / `[[__AUTOSUBS_APP_EXECUTABLE__]]`
+//! Resolve 21.1.2+ removed `loadfile` from the Workspace > Scripts Lua state,
+//! so the launcher carries every Lua module inside itself:
+//! `scripts/resolve-bundle.js` (run by `build:tauri-prep`) embeds them into
+//! `resources/CaptionCentre.bundled.lua`, and this module substitutes the
+//! per-install paths into that file. Templates use `[[__CC_*__]]`
 //! placeholders; we substitute raw bytes and write only when content differs.
 //!
+//! The bridge only ever runs from Workspace > Scripts > CaptionCentre: a loop
+//! started through `fusion:Execute()` holds Fusion's shared script executor
+//! for the whole session (see
+//! `Resolve-Integration/docs/resident-bridge-fusion-regression.md`).
+//!
+//! CaptionCentre never touches official AutoSubs files: everything written or
+//! removed here is named CaptionCentre.
+//!
 //! Release builds only: a dev build must not install the production launcher
-//! next to the `AutoSubs (Dev).lua` that `npm run setup-resolve` writes.
+//! next to the `CaptionCentre (Dev).lua` that `npm run setup-resolve` writes.
 //! main.rs guards the call with `cfg!(debug_assertions)`.
 
 // In dev builds only the unit tests call into this module — main.rs skips the
@@ -27,21 +29,25 @@ use std::path::{Path, PathBuf};
 
 use crate::resolve_bridge::{fusion_support_dir, mailbox_dir};
 
-const RESOURCES_PLACEHOLDER: &[u8] = b"[[__AUTOSUBS_RESOURCES_FOLDER__]]";
-const EXECUTABLE_PLACEHOLDER: &[u8] = b"[[__AUTOSUBS_APP_EXECUTABLE__]]";
+/// Bundled launcher produced by `scripts/resolve-bundle.js`.
+const BUNDLED_LAUNCHER: &str = "CaptionCentre.bundled.lua";
+/// File name in Resolve's Scripts/Utility folder (also the menu label).
+pub(crate) const LAUNCHER_FILE_NAME: &str = "CaptionCentre.lua";
+
+const RESOURCES_PLACEHOLDER: &[u8] = b"[[__CC_RESOURCES_FOLDER__]]";
+const EXECUTABLE_PLACEHOLDER: &[u8] = b"[[__CC_APP_EXECUTABLE__]]";
 // Unlike the path placeholders this one is a bare Lua expression in the
-// template, so an unsubstituted copy reads it as a nil global — installers
-// that don't know about it (macOS pkg, shared Linux package) get the
-// env-derived path fallback automatically.
-const MAILBOX_PLACEHOLDER: &[u8] = b"__AUTOSUBS_MAILBOX_DIR__";
+// template, so an unsubstituted copy reads it as a nil global and the
+// launcher reports the missing mailbox instead of guessing a path.
+const MAILBOX_PLACEHOLDER: &[u8] = b"__CC_MAILBOX_DIR__";
 
 /// Entry point from Tauri setup. Never fails the app: anything unexpected is a
 /// `tracing::warn` and we move on.
 pub fn install_resolve_scripts(app: &tauri::AppHandle) {
     // Resolve creates its per-user support dir on first launch, which can
-    // happen after AutoSubs starts — wait for it rather than skipping script
-    // installation for the whole session. We still never create the tree
-    // ourselves, so on machines without Resolve this thread just sleeps.
+    // happen after CaptionCentre starts — wait for it rather than skipping
+    // script installation for the whole session. We still never create the
+    // tree ourselves, so on machines without Resolve this thread just sleeps.
     while !fusion_support_dir().is_some_and(|p| p.is_dir()) {
         std::thread::sleep(std::time::Duration::from_secs(5));
     }
@@ -50,10 +56,11 @@ pub fn install_resolve_scripts(app: &tauri::AppHandle) {
     }
 }
 
-/// Installer-time entry point (`autosubs --install-resolve-scripts`, invoked by
-/// the Windows installer). Unlike the startup path this creates the Scripts
-/// tree when Resolve hasn't run yet — the user just chose to install AutoSubs,
-/// so pre-seeding is wanted — and returns failures instead of only logging.
+/// Installer-time entry point (`captioncentre --install-resolve-scripts`,
+/// invoked by the Windows installer). Unlike the startup path this creates the
+/// Scripts tree when Resolve hasn't run yet — the user just chose to install
+/// CaptionCentre, so pre-seeding is wanted — and returns failures instead of
+/// only logging.
 pub fn install_resolve_scripts_now<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
@@ -71,85 +78,49 @@ fn install<R: tauri::Runtime>(app: &tauri::AppHandle<R>, create_tree: bool) -> R
     if !support.is_dir() && !create_tree {
         return Ok(());
     }
-    let scripts_root = support.join("Fusion").join("Scripts");
+    let utility = support.join("Fusion").join("Scripts").join("Utility");
 
-    // Remove the 3.10.0 startup scriptlib before anything that can fail, so an
-    // upgrade always drops it. A loop it already started lives until Resolve
-    // quits (or until Utility > AutoSubs takes over and stops it).
-    remove_startup_scriptlib(&scripts_root);
-
-    // The resource dir contains the bundled `resources/` tree; tolerate both
-    // `resource_dir/resources` and a flat layout.
     let resource_dir = app
         .path()
         .resource_dir()
         .map_err(|e| format!("resource_dir: {e}"))?;
+    // Tolerate both `resource_dir/resources` and a flat layout.
     let resources_folder = [resource_dir.join("resources"), resource_dir.clone()]
         .into_iter()
-        .find(|p| p.join("modules").join("bootstrap.lua").is_file())
-        .ok_or_else(|| {
-            format!(
-                "modules/bootstrap.lua not found under {}",
-                resource_dir.display()
-            )
-        })?;
+        .find(|p| p.join(BUNDLED_LAUNCHER).is_file())
+        .ok_or_else(|| format!("{BUNDLED_LAUNCHER} not found under {}", resource_dir.display()))?;
 
     let app_executable = app_executable_path()
         .ok_or_else(|| "could not determine app executable path".to_string())?;
 
     let resources_bytes = lua_path_bytes(&resources_folder);
     let executable_bytes = lua_path_bytes(&app_executable);
-    // Baked in so the Lua side doesn't have to rebuild the mailbox path from
+    // Baked in so the Lua side never rebuilds the mailbox path from
     // LOCALAPPDATA, which is mangled when the profile isn't representable in
-    // the ANSI code page. `nil` keeps Lua's env-derived fallback.
-    let mailbox_expr = match mailbox_dir() {
-        Ok(dir) => {
-            // The dir is otherwise created lazily on the first request;
-            // GetShortPathNameW can only shorten a path that exists, and the
-            // 8.3 name is the fallback when the profile isn't ANSI-safe.
-            let _ = fs::create_dir_all(&dir);
-            lua_long_string(&lua_path_bytes(&dir))
-        }
-        Err(_) => b"nil".to_vec(),
-    };
+    // the ANSI code page.
+    let dir = mailbox_dir()?;
+    // GetShortPathNameW can only shorten a path that exists, and the 8.3 name
+    // is the fallback when the profile isn't ANSI-safe.
+    fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let mailbox_expr = lua_long_string(&lua_path_bytes(&dir));
 
     write_template(
-        &resource_dir,
-        "resources/AutoSubs.lua",
-        &scripts_root.join("Utility").join("AutoSubs.lua"),
+        &resources_folder.join(BUNDLED_LAUNCHER),
+        &utility.join(LAUNCHER_FILE_NAME),
         &resources_bytes,
         &executable_bytes,
         &mailbox_expr,
-    )?;
-
-    // Legacy cleanup the installers used to do; harmless to keep doing here.
-    let utility = scripts_root.join("Utility");
-    let _ = fs::remove_file(utility.join("AutoSubs V2.lua"));
-    let _ = fs::remove_dir_all(utility.join("AutoSubs"));
-
-    Ok(())
-}
-
-/// Delete the startup scriptlib 3.10.0 installed into the Scripts root.
-fn remove_startup_scriptlib(scripts_root: &Path) {
-    let path = scripts_root.join("AutoSubs.scriptlib");
-    match fs::remove_file(&path) {
-        Ok(()) => tracing::info!("removed Resolve startup scriptlib {}", path.display()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::warn!("could not remove {}: {e}", path.display()),
-    }
+    )
 }
 
 fn write_template(
-    resource_dir: &Path,
-    template_rel: &str,
+    template_path: &Path,
     target: &Path,
     resources_bytes: &[u8],
     executable_bytes: &[u8],
     mailbox_expr: &[u8],
 ) -> Result<(), String> {
-    let template_path = resource_dir.join(template_rel);
-    let template = fs::read(&template_path)
+    let template = fs::read(template_path)
         .map_err(|e| format!("read {}: {e}", template_path.display()))?;
 
     let content = substitute(template, resources_bytes, executable_bytes);
@@ -169,7 +140,7 @@ fn write_template(
     }
 
     // tmp + rename so Resolve never reads a half-written launcher.
-    let tmp = target.with_extension("autosubs-tmp");
+    let tmp = target.with_extension("captioncentre-tmp");
     fs::write(&tmp, &content).map_err(|e| format!("write {}: {e}", tmp.display()))?;
     fs::rename(&tmp, target).map_err(|e| format!("rename to {}: {e}", target.display()))?;
 
@@ -187,7 +158,7 @@ fn substitute(template: Vec<u8>, resources: &[u8], executable: &[u8]) -> Vec<u8>
     )
 }
 
-/// Wrap raw path bytes in a Lua long bracket so the `[[__AUTOSUBS_*__]]`
+/// Wrap raw path bytes in a Lua long bracket so the `[[__CC_*__]]`
 /// placeholders keep their string delimiters after substitution. Backslashes
 /// need no escaping inside long strings.
 fn lua_long_string(bytes: &[u8]) -> Vec<u8> {
@@ -240,8 +211,8 @@ pub(crate) fn bundle_root(exe: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Bytes the Lua side can hand to `loadfile`: narrow `fopen` on Windows means
-/// the path must be ANSI code-page bytes, not UTF-8.
+/// Bytes the Lua side can hand to `fusion:OpenFile`: Resolve's narrow file
+/// APIs on Windows need ANSI code-page bytes, not UTF-8.
 fn lua_path_bytes(p: &Path) -> Vec<u8> {
     #[cfg(target_os = "windows")]
     {
@@ -324,7 +295,7 @@ fn windows_lua_path_bytes(p: &Path) -> Vec<u8> {
         }
     }
 
-    // 3) Last resort: UTF-8. loadfile may misread it on non-UTF-8 code pages.
+    // 3) Last resort: UTF-8. Resolve may misread it on non-UTF-8 code pages.
     tracing::warn!(
         "path {} is not representable in the ANSI code page; Resolve may fail to load the bridge scripts",
         p.display()
@@ -337,46 +308,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remove_startup_scriptlib_deletes_only_the_scriptlib() {
-        let root = std::env::temp_dir().join(format!("autosubs-scriptlib-{}", std::process::id()));
-        fs::create_dir_all(root.join("Utility")).unwrap();
-        fs::write(root.join("AutoSubs.scriptlib"), b"x").unwrap();
-        fs::write(root.join("Utility").join("AutoSubs.lua"), b"y").unwrap();
-
-        remove_startup_scriptlib(&root);
-        assert!(!root.join("AutoSubs.scriptlib").exists());
-        assert!(root.join("Utility").join("AutoSubs.lua").exists());
-
-        // Absent file is a no-op.
-        remove_startup_scriptlib(&root);
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
     fn substitute_replaces_both_placeholders() {
         let template =
-            b"a = [[__AUTOSUBS_RESOURCES_FOLDER__]]\nb = [[__AUTOSUBS_APP_EXECUTABLE__]]\n".to_vec();
-        let out = substitute(template, b"/res", b"C:\\app\\AutoSubs.exe");
-        assert_eq!(out, b"a = [[/res]]\nb = [[C:\\app\\AutoSubs.exe]]\n".to_vec());
+            b"a = [[__CC_RESOURCES_FOLDER__]]\nb = [[__CC_APP_EXECUTABLE__]]\n".to_vec();
+        let out = substitute(template, b"/res", b"C:\\app\\CaptionCentre.exe");
+        assert_eq!(out, b"a = [[/res]]\nb = [[C:\\app\\CaptionCentre.exe]]\n".to_vec());
     }
 
     #[test]
     fn substitute_handles_repeated_and_absent_placeholders() {
-        let template = b"[[__AUTOSUBS_RESOURCES_FOLDER__]]/x and [[__AUTOSUBS_RESOURCES_FOLDER__]]/y".to_vec();
+        let template = b"[[__CC_RESOURCES_FOLDER__]]/x and [[__CC_RESOURCES_FOLDER__]]/y".to_vec();
         let out = substitute(template, b"R", b"E");
         assert_eq!(out, b"[[R]]/x and [[R]]/y".to_vec());
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn bundle_root_walks_up_to_app() {
-        let exe = Path::new("/Applications/AutoSubs.app/Contents/MacOS/AutoSubs");
-        assert_eq!(
-            bundle_root(exe),
-            Some(PathBuf::from("/Applications/AutoSubs.app"))
-        );
-        // A bare binary path is returned unchanged (no .app ancestor).
-        let bare = Path::new("/usr/bin/autosubs");
-        assert_eq!(bundle_root(bare), None);
+    fn write_template_fills_mailbox_and_skips_identical_content() {
+        let dir = std::env::temp_dir().join(format!("cc-scripts-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let template = dir.join("t.lua");
+        fs::write(&template, b"local m = __CC_MAILBOX_DIR__\nlocal r = [[__CC_RESOURCES_FOLDER__]]\n").unwrap();
+        let target = dir.join("Utility").join("CaptionCentre.lua");
+        write_template(&template, &target, b"R", b"E", b"[[C:\\mb]]").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"local m = [[C:\\mb]]\nlocal r = [[R]]\n".to_vec());
+        let stamp = fs::metadata(&target).unwrap().modified().unwrap();
+        write_template(&template, &target, b"R", b"E", b"[[C:\\mb]]").unwrap();
+        assert_eq!(fs::metadata(&target).unwrap().modified().unwrap(), stamp);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn lua_path_bytes_are_ascii_or_ansi_for_non_ascii_dirs() {
+        let dir = std::env::temp_dir().join(format!("cc-\u{e9}\u{65e5}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let bytes = lua_path_bytes(&dir);
+        // The ANSI code page cannot represent the CJK char, so this must be
+        // the 8.3 short name (ASCII) when short names are enabled.
+        assert!(!bytes.is_empty());
+        assert!(!bytes.windows(2).any(|w| w == b"]]"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

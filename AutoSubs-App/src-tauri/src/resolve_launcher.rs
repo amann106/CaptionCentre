@@ -1,18 +1,17 @@
-//! "Open from Resolve": opens AutoSubs when the user runs Workspace > Scripts >
-//! AutoSubs, the way the script did before Resolve 21.1.
+//! "Open from Resolve": opens CaptionCentre when the user runs Workspace >
+//! Scripts > CaptionCentre.
 //!
 //! The sandboxed Resolve script can't launch programs (AGENTS.md lists the
-//! routes that are gone), but it can write Fusion.prefs. The production
-//! launcher sets `Global.AutoSubsBridge.LaunchRequest` and calls SavePrefs
-//! (bootstrap.lua); a watcher outside Resolve sees the new value land on disk
-//! and opens the app. A running app is brought to the front instead, through
-//! LaunchServices on macOS and the single-instance plugin elsewhere.
+//! routes that are gone), but it can still write files with
+//! `fusion:OpenFile`. The launcher writes `launch-request.txt` into the bridge
+//! mailbox (bootstrap.lua); a watcher outside Resolve sees the file change and
+//! opens the app. A running app is brought to the front instead, through the
+//! single-instance plugin.
 //!
 //! The watcher is this binary started with `--resolve-watcher`. main.rs runs it
-//! before Tauri is built, so it has no window, webview or dock icon, and it only
-//! stats one file a second. It starts at login from a LaunchAgent (macOS), the
-//! HKCU Run key (Windows) or an XDG autostart entry (Linux), and again every
-//! time the app starts. A lock file keeps it to one copy per user.
+//! before Tauri is built, so it has no window or webview, and it only stats one
+//! file a second. It starts at login from the HKCU Run key (Windows), and again
+//! every time the app starts. A lock file keeps it to one copy per user.
 //!
 //! On by default. Turning it off in Settings writes a marker file and removes
 //! the login entry; the running watcher sees the marker and exits.
@@ -24,17 +23,18 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::resolve_bridge::{fusion_prefs_path, pref_value};
+use crate::resolve_bridge::{mailbox_dir, APP_DATA_DIR_NAME};
 
 pub const WATCHER_FLAG: &str = "--resolve-watcher";
-/// Run by the Windows installer before its "AutoSubs is running" check, which
+/// Run by the Windows installer before its "CaptionCentre is running" check, which
 /// would otherwise find a watcher the user never sees.
 pub const STOP_FLAG: &str = "--stop-resolve-watcher";
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// Fusion.prefs keeps the last request across Resolve sessions, and another
-/// profile's file can become the newest. Only a value written moments ago is a
-/// click.
+/// Written into the bridge mailbox by the launcher (see bootstrap.lua).
+pub(crate) const LAUNCH_REQUEST_FILE: &str = "launch-request.txt";
+/// The request file survives across sessions; only one written moments ago is
+/// a click.
 const REQUEST_MAX_AGE_SECS: i64 = 30;
 /// A watcher started right after an update waits this long for the old one to
 /// notice its binary was replaced and let go of the lock.
@@ -42,11 +42,11 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 const STOP_WAIT: Duration = Duration::from_secs(3);
 
 #[cfg(target_os = "macos")]
-const LAUNCH_AGENT_LABEL: &str = "com.autosubs.resolve-launcher";
+const LAUNCH_AGENT_LABEL: &str = "com.captioncentre.app.resolve-launcher";
 #[cfg(target_os = "windows")]
-const RUN_VALUE_NAME: &str = "AutoSubs";
+const RUN_VALUE_NAME: &str = "CaptionCentre";
 #[cfg(all(unix, not(target_os = "macos")))]
-const AUTOSTART_FILE: &str = "com.autosubs.resolve-launcher.desktop";
+const AUTOSTART_FILE: &str = "com.captioncentre.app.resolve-launcher.desktop";
 
 #[derive(Serialize)]
 pub struct OpenFromResolveStatus {
@@ -87,7 +87,7 @@ pub fn open_from_resolve_status() -> OpenFromResolveStatus {
 #[tauri::command]
 pub fn set_open_from_resolve(enabled: bool) -> Result<OpenFromResolveStatus, String> {
     if !is_supported() {
-        return Err("Opening from Resolve isn't available in this version of AutoSubs.".into());
+        return Err("Opening from Resolve isn't available in this version of CaptionCentre.".into());
     }
     let marker = disabled_marker().ok_or("could not determine the local data directory")?;
     if enabled {
@@ -111,7 +111,7 @@ fn status() -> OpenFromResolveStatus {
     }
 }
 
-/// Flatpak's sandbox can neither add a login item nor read Resolve's prefs.
+/// Flatpak's sandbox can neither add a login item nor see the mailbox.
 fn is_supported() -> bool {
     #[cfg(all(unix, not(target_os = "macos")))]
     if std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists() {
@@ -121,7 +121,7 @@ fn is_supported() -> bool {
 }
 
 fn state_dir() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("com.autosubs"))
+    dirs::data_local_dir().map(|d| d.join(APP_DATA_DIR_NAME))
 }
 
 fn disabled_marker() -> Option<PathBuf> {
@@ -155,7 +155,8 @@ fn run_watcher() -> ! {
     let exe = std::env::current_exe().ok();
     let exe_stamp = exe.as_deref().and_then(modified);
 
-    let mut seen_mtime = None;
+    let request_path = mailbox_dir().ok().map(|d| d.join(LAUNCH_REQUEST_FILE));
+    let mut seen_mtime = request_path.as_deref().and_then(modified);
     let mut last_request = String::new();
     loop {
         // An update replaced (or an uninstall removed) our binary: exit so the
@@ -165,16 +166,15 @@ fn run_watcher() -> ! {
             std::process::exit(0);
         }
 
-        if let Some(prefs) = fusion_prefs_path() {
-            let mtime = modified(&prefs);
+        if let Some(path) = request_path.as_deref() {
+            let mtime = modified(path);
             if mtime.is_some() && mtime != seen_mtime {
-                // Bytes, not UTF-8: Resolve writes prefs in the ANSI code page
-                // on Windows (see wait_for_response). The mtime is recorded
-                // only after a read succeeds, so a failed read retries.
-                if let Ok(bytes) = fs::read(&prefs) {
-                    seen_mtime = mtime;
+                // The mtime is recorded only after a read succeeds, so a read
+                // that races Lua's write retries on the next tick.
+                if let Ok(bytes) = fs::read(path) {
                     let text = String::from_utf8_lossy(&bytes);
-                    if let Some(request) = pref_value(&text, "LaunchRequest") {
+                    if let Some(request) = parse_launch_request(&text) {
+                        seen_mtime = mtime;
                         if request != last_request {
                             last_request = request.to_string();
                             if is_fresh(request, unix_secs()) {
@@ -187,6 +187,14 @@ fn run_watcher() -> ! {
         }
         std::thread::sleep(POLL_INTERVAL);
     }
+}
+
+/// The file bootstrap.lua writes: `CCLAUNCH 1 <os.time()> <unique>` then
+/// `CCEND`. Returns the `<os.time()> <unique>` part once the file is complete.
+fn parse_launch_request(text: &str) -> Option<&str> {
+    let mut lines = text.lines();
+    let request = lines.next()?.strip_prefix("CCLAUNCH 1 ")?;
+    (lines.next()? == "CCEND").then_some(request)
 }
 
 /// Requests are `"<os.time()> <unique>"`, written by bootstrap.lua.
@@ -510,6 +518,18 @@ fn hidden_autostart_entry() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_launch_request_needs_the_end_line() {
+        assert_eq!(parse_launch_request("CCLAUNCH 1 1700000000 t1
+CCEND
+"), Some("1700000000 t1"));
+        assert_eq!(parse_launch_request("CCLAUNCH 1 1700000000 t1
+CCEND"), Some("1700000000 t1"));
+        assert_eq!(parse_launch_request("CCLAUNCH 1 1700000000 t1
+"), None);
+        assert_eq!(parse_launch_request("LaunchRequest = \"1 x\""), None);
+    }
 
     #[test]
     fn is_fresh_accepts_only_recent_requests() {
