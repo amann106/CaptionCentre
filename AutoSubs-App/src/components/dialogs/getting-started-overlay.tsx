@@ -1,6 +1,5 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { getVersion } from "@tauri-apps/api/app";
 
 import { useSettingsStore } from "@/stores/settings-store";
 import { useResolve } from "@/contexts/ResolveContext";
@@ -65,7 +64,7 @@ export function GettingStartedOverlay() {
     }
   };
 
-  const handleContinue = async () => {
+  const handleContinue = () => {
     const normalizedUi = normalizeUiLanguage(selection);
     const hasUiTranslation = uiLanguages.some(
       (lang) => lang.value === selection.toLowerCase()
@@ -85,15 +84,6 @@ export function GettingStartedOverlay() {
       if (modelIndex !== -1) {
         updateSetting("model", modelIndex);
       }
-    }
-
-    // Mark current version as seen so brand-new users don't see the
-    // "What's New" popup immediately after onboarding.
-    try {
-      const version = await getVersion();
-      if (version) updateSetting("lastSeenVersion", version);
-    } catch {
-      /* ignore */
     }
 
     updateSetting("onboardingCompleted", true);

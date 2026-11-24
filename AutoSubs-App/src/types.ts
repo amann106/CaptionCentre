@@ -136,7 +136,6 @@ export interface Settings {
     // UI settings
     uiLanguage: SupportedUiLanguage;
     onboardingCompleted: boolean;
-    lastSeenVersion: string;
     showEnglishOnlyModels: boolean;
     subtitlePanelWidth: number;
 

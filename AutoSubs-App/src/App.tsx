@@ -11,9 +11,7 @@ import { useProgress } from "@/contexts/ProgressContext"
 import { useTranslation } from "react-i18next"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { GettingStartedOverlay } from "@/components/dialogs/getting-started-overlay"
-import { WhatsNewDialog } from "@/components/dialogs/whats-new-dialog"
 import { DEFAULT_SETTINGS, useSettingsStore } from "@/stores/settings-store"
-import { getVersion } from "@tauri-apps/api/app"
 import { EditorWorkspaceProviders } from "@/contexts/GlobalProvider"
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -84,11 +82,9 @@ function AppContentBody() {
     React.useState(false)
   const { processingSteps, isRunActive, livePreviewSegments } = useProgress()
   const onboardingCompleted = useSettingsStore((s) => s.onboardingCompleted)
-  const lastSeenVersion = useSettingsStore((s) => s.lastSeenVersion)
   const isHydrated = useSettingsStore((s) => s.isHydrated)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
   const { subtitles } = useSubtitleDocument()
-  const [currentVersion, setCurrentVersion] = React.useState<string>("")
   const isMobile = useIsMobile()
   const mainContentRef = React.useRef<HTMLDivElement>(null)
   const subtitlePanelRef = React.useRef<HTMLDivElement>(null)
@@ -107,30 +103,10 @@ function AppContentBody() {
   }, [])
 
   React.useEffect(() => {
-    let cancelled = false
-    getVersion()
-      .then((v) => {
-        if (!cancelled) setCurrentVersion(v)
-      })
-      .catch(() => {
-        if (!cancelled) setCurrentVersion("")
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  React.useEffect(() => {
     void loadTranscriptDocuments()
   }, [loadTranscriptDocuments])
 
-  // Priority gating: only show one onboarding-style dialog at a time.
   const showGettingStarted = isHydrated && !onboardingCompleted
-  const showWhatsNew =
-    isHydrated &&
-    onboardingCompleted &&
-    !!currentVersion &&
-    lastSeenVersion !== currentVersion
 
   const handleCloseSubtitleViewer = React.useCallback(() => {
     if (!showSubtitleViewer || isSubtitleViewerClosing) return
@@ -386,7 +362,6 @@ function AppContentBody() {
           </div>
 
           {showGettingStarted && <GettingStartedOverlay />}
-          {showWhatsNew && <WhatsNewDialog />}
       </div>
     </TooltipProvider>
   )

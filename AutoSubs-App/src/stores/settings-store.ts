@@ -26,7 +26,6 @@ export const DEFAULT_SETTINGS: Settings = {
   // UI settings
   uiLanguage: "en",
   onboardingCompleted: false,
-  lastSeenVersion: "",
   showEnglishOnlyModels: false,
   subtitlePanelWidth: 340,
 
@@ -195,7 +194,6 @@ export const useSettingsStore = create<SettingsStore>()(
           subSlateMilestoneShown: state.subSlateMilestoneShown,
           timesDismissedSurvey: state.timesDismissedSurvey,
           lastSurveyDate: state.lastSurveyDate,
-          lastSeenVersion: state.lastSeenVersion,
         })),
 
       setHydrated: () => set({ isHydrated: true }),
