@@ -39,7 +39,7 @@ export function IntegrationStatus() {
     },
     standalone: {
       productName: t("titlebar.standalone.productName"),
-      logo: "/autosubs-logo.png",
+      logo: "/captioncentre-logo.png",
       connected: true,
       timelineName: undefined,
       projectName: undefined,
