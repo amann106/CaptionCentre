@@ -2558,11 +2558,53 @@ local function track_index_of_item(timeline, target)
     return nil
 end
 
--- Export the frame under the playhead to a PNG in `exportDir` via Resolve's
--- own still export and return its path, or "" plus an error message. This
--- deliberately stays on the Resolve API: on Resolve 21.1 every route that
--- renders through the Fusion comp from a script state (Composition:Render,
--- RunScript, Execute) either does nothing or crashes Resolve.
+-- Wait up to `seconds` for Resolve to finish writing `path`.
+local function wait_for_file(path, seconds)
+    local deadline = os.time() + seconds
+    while not bmd.fileexists(path) and os.time() < deadline do
+        bmd.wait(0.1)
+    end
+    return bmd.fileexists(path) == true
+end
+
+-- Render one timeline frame straight to `outputPath` with Timeline.ExportFrame
+-- (added in Resolve 21.1.2: frameOffset is 0-based from the timeline start;
+-- ExportFrameOptions outputType 'file' writes filePath, format inferred from
+-- the extension; the result dict carries success / error). The preview
+-- response is a file path the app copies, and this Lua state cannot write a
+-- file itself, so the 'file' output is used rather than 'encodedString'.
+-- Returns true, or false plus the reason it is unavailable or failed.
+local function export_frame_to_file(timeline, frameOffset, outputPath)
+    local okFn, exportFrame = pcall(function() return timeline.ExportFrame end)
+    if not okFn or type(exportFrame) ~= "function" then
+        return false, "Timeline.ExportFrame is not available in this Resolve version"
+    end
+    local called, result = pcall(exportFrame, timeline, frameOffset, {
+        outputType = "file",
+        filePath = outputPath,
+    })
+    if not called then
+        return false, "Timeline.ExportFrame raised: " .. tostring(result)
+    end
+    if type(result) ~= "table" or result.success ~= true then
+        local reason = type(result) == "table" and result.error or result
+        return false, "Timeline.ExportFrame failed: " .. tostring(reason)
+    end
+    if not wait_for_file(outputPath, 5) then
+        return false, "Timeline.ExportFrame reported success but wrote no image at " .. outputPath
+    end
+    return true
+end
+
+-- Export the preview clip's middle frame to a PNG in `exportDir` and return
+-- its path, or "" plus an error message. Every other video track is disabled
+-- first so the still is the caption on black. Timeline.ExportFrame is tried
+-- first; when it is missing (before 21.1.2) or fails, the playhead is parked
+-- on the frame and Project.ExportCurrentFrameAsStill exports it from the
+-- viewer. This deliberately stays on the Resolve API: on Resolve 21.1 every
+-- route that renders through the Fusion comp from a script state
+-- (Composition:Render, RunScript, Execute) either does nothing or crashes
+-- Resolve.
 local function extract_frame(timeline, timelineItem, exportDir)
     local function debug_log(message)
         print("[AutoSubs] " .. os.date("%H:%M:%S") .. " " .. tostring(message))
@@ -2598,6 +2640,13 @@ local function extract_frame(timeline, timelineItem, exportDir)
             end
         end
 
+        debug_log("exporting frame " .. frame .. " with Timeline.ExportFrame")
+        local exportedDirect, directErr = export_frame_to_file(timeline, frame - timeline:GetStartFrame(), outputPath)
+        if exportedDirect then
+            return
+        end
+        debug_log(tostring(directErr) .. "; falling back to ExportCurrentFrameAsStill")
+
         -- Park the playhead mid clip so the viewer shows the settled caption.
         local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
         local tc = timecode.timecode_from_frame_auto(frame, frameRate,
@@ -2614,11 +2663,7 @@ local function extract_frame(timeline, timelineItem, exportDir)
         if exported ~= true then
             error("ExportCurrentFrameAsStill returned " .. tostring(exported))
         end
-        local deadline = os.time() + 10
-        while not bmd.fileexists(outputPath) and os.time() < deadline do
-            bmd.wait(0.1)
-        end
-        if not bmd.fileexists(outputPath) then
+        if not wait_for_file(outputPath, 10) then
             error("still export produced no image at " .. outputPath)
         end
     end)

@@ -131,7 +131,7 @@ local function make_timeline(opts)
         end
         return true
     end
-    function tl:SetCurrentTimecode(tc) self.timecodes[#self.timecodes + 1] = tc end
+    function tl:SetCurrentTimecode(tc) self.timecodes[#self.timecodes + 1] = tc; return true end
     function tl:GetCurrentTimecode() return self.currentTimecode or "00:00:00:00" end
     function tl:GetIsTrackEnabled(_, idx)
         return self.tracks[idx] ~= nil and self.tracks[idx].enabled ~= false
@@ -1081,6 +1081,70 @@ end
 
 os.time = realTime
 bmd.fileexists = function() return false end
+
+-- ---------------------------------------------------------------------------
+-- Preview thumbnails: Timeline.ExportFrame first, ExportCurrentFrameAsStill
+-- as the fallback; the response stays { path = <png> }.
+-- ---------------------------------------------------------------------------
+local function preview_scenario(name, exportFrame)
+    tl = make_timeline({ trackCount = 2, startFrame = 86400, endFrame = 86400 + 2400 })
+    mp = make_media_pool(tl, {})
+    wire_project(tl, mp)
+    project.GetUniqueId = function() return "proj-1" end
+    local files = {}
+    bmd.fileexists = function(path) return files[path] == true end
+    local log = { stills = 0, exportFrames = {} }
+    tl.ExportFrame = exportFrame and function(self, offset, opts)
+        local enabled = {}
+        for i = 1, 2 do enabled[i] = self:GetIsTrackEnabled("video", i) end
+        log.exportFrames[#log.exportFrames + 1] = { offset = offset, opts = opts, enabled = enabled }
+        local result = exportFrame(offset, opts)
+        if result.success and opts.filePath then files[opts.filePath] = true end
+        return result
+    end or nil
+    project.ExportCurrentFrameAsStill = function(_, path)
+        log.stills = log.stills + 1
+        files[path] = true
+        return true
+    end
+    print("\n=== " .. name .. " ===")
+    local res = GeneratePreview({ templateName = TEMPLATE_CLIP, exportDir = "/tmp/luatest/previews" })
+    bmd.fileexists = function() return false end
+    return res, log
+end
+
+do
+    local res, log = preview_scenario("preview via Timeline.ExportFrame", function()
+        return { success = true, width = 1920, height = 1080 }
+    end)
+    check(res and type(res.path) == "string" and res.path:match("%.png$") ~= nil, "response is { path = png }",
+        tostring(res and (res.path or res.detail)))
+    local call = log.exportFrames[1]
+    check(call ~= nil and call.opts.outputType == "file" and call.opts.filePath == res.path,
+        "ExportFrame writes the returned path", tostring(call and call.opts.filePath))
+    check(call ~= nil and call.offset == 60, "frame offset is relative to the timeline start (5 s clip, middle)",
+        tostring(call and call.offset))
+    check(call ~= nil and call.enabled[1] == false and call.enabled[2] == false,
+        "other video tracks hidden during the export")
+    check(log.stills == 0, "no ExportCurrentFrameAsStill needed", tostring(log.stills))
+    check(tl:GetIsTrackEnabled("video", 1) and tl:GetIsTrackEnabled("video", 2), "tracks re-enabled afterwards")
+    check(#tl.tracks == 2, "preview track removed", tostring(#tl.tracks))
+end
+
+do
+    local res, log = preview_scenario("preview falls back without ExportFrame", nil)
+    check(res and type(res.path) == "string", "fallback still returns a path", tostring(res and res.detail))
+    check(log.stills == 1, "ExportCurrentFrameAsStill used", tostring(log.stills))
+end
+
+do
+    local res, log = preview_scenario("preview falls back when ExportFrame fails", function()
+        return { success = false, error = "simulated" }
+    end)
+    check(#log.exportFrames == 1 and log.stills == 1, "failed ExportFrame falls back to the still export",
+        #log.exportFrames .. "/" .. log.stills)
+    check(res and type(res.path) == "string", "path returned", tostring(res and res.detail))
+end
 
 -- D1: no deprecated calling conventions anywhere in the scenarios above
 -- (Timeline.GetSetting(name), GetItemsInTrack, GetClipProperty(name)).
