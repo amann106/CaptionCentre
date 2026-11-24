@@ -68,8 +68,9 @@
       "searchTargetPlaceholder": "ターゲット言語を検索...",
       "source": "ソース",
       "translate": "翻訳",
-      "nativeTranslation": "モデルネイティブ翻訳",
-      "googleTranslation": "Google翻訳"
+      "nativeTranslation": "オフライン：音声モデルが翻訳",
+      "googleTranslation": "オンライン：Google 翻訳を使用",
+      "onlineNote": "雲アイコン：オンライン。テキストを Google 翻訳に送信"
     },
     "fileDialog": {
       "mediaFiles": "メディアファイル (ffmpeg 対応)"
@@ -183,6 +184,14 @@
       "captioncentre": "CaptionCentre"
     },
     "continue": "始める"
+  },
+  "firstRunDownload": {
+    "downloading": "{{model}} をダウンロード中",
+    "oneTime": "初回のみのダウンロード（{{size}}）。作業を続けられます。",
+    "ready": "{{model}} の準備ができました",
+    "failed": "モデルのダウンロードに失敗しました",
+    "retry": "再試行",
+    "later": "後で"
   },
   "modelStatus": {
     "cached": "ダウンロード済み",

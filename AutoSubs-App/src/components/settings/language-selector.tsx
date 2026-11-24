@@ -123,6 +123,10 @@ export function LanguageSelector() {
                             className="absolute right-2 top-1/2 -translate-y-1/2"
                         />
                     </div>
+                    <p className="flex items-center gap-1.5 border-b px-3 py-1.5 text-xs text-muted-foreground">
+                        <Cloud className="size-3.5 shrink-0" aria-hidden="true" />
+                        {t("actionBar.language.onlineNote")}
+                    </p>
                     <CommandList>
                         <CommandEmpty>{t("actionBar.language.noLanguageFound")}</CommandEmpty>
                         <CommandGroup>
@@ -167,7 +171,7 @@ export function LanguageSelector() {
                                                 </div>
                                             </TooltipTrigger>
                                             <TooltipContent>
-                                                <p>Model translation</p>
+                                                <p>{t("actionBar.language.nativeTranslation")}</p>
                                             </TooltipContent>
                                         </Tooltip>
                                     ) : (
@@ -181,7 +185,7 @@ export function LanguageSelector() {
                                                 </div>
                                             </TooltipTrigger>
                                             <TooltipContent>
-                                                <p>Google Translate</p>
+                                                <p>{t("actionBar.language.googleTranslation")}</p>
                                             </TooltipContent>
                                         </Tooltip>
                                     )}

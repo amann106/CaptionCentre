@@ -195,8 +195,9 @@
       "noLanguageFound": "未找到语言。",
       "notListedHint": "Omni-ASR 支持 1600 多种语言。",
       "useOmniAsr": "使用自动模式 + Omni-ASR",
-      "nativeTranslation": "模型原生翻译",
-      "googleTranslation": "Google翻译"
+      "nativeTranslation": "离线：由语音模型翻译",
+      "googleTranslation": "在线：使用 Google 翻译",
+      "onlineNote": "云图标：在线，文本将发送到 Google 翻译"
     },
     "rows": {
       "format": "格式",
@@ -510,6 +511,14 @@
       "captioncentre": "CaptionCentre"
     },
     "continue": "开始使用"
+  },
+  "firstRunDownload": {
+    "downloading": "正在下载 {{model}}",
+    "oneTime": "仅需下载一次（{{size}}），可继续工作。",
+    "ready": "{{model}} 已就绪",
+    "failed": "模型下载失败",
+    "retry": "重试",
+    "later": "稍后"
   },
   "titlebar": {
     "subtitleHistory": {

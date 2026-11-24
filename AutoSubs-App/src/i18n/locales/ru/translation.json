@@ -197,8 +197,9 @@
       "noLanguageFound": "Язык не найден.",
       "notListedHint": "Omni-ASR поддерживает более 1600 языков.",
       "useOmniAsr": "Использовать Авто с Omni-ASR",
-      "nativeTranslation": "Встроенный перевод модели",
-      "googleTranslation": "Google Переводчик"
+      "nativeTranslation": "Офлайн: переводит сама модель",
+      "googleTranslation": "Онлайн: через Google Translate",
+      "onlineNote": "Облако: онлайн, текст уходит в Google Translate"
     },
     "rows": {
       "format": "Формат",
@@ -520,6 +521,14 @@
       "captioncentre": "CaptionCentre"
     },
     "continue": "Начать"
+  },
+  "firstRunDownload": {
+    "downloading": "Загрузка: {{model}}",
+    "oneTime": "Разовая загрузка ({{size}}). Можно продолжать работу.",
+    "ready": "Модель {{model}} готова",
+    "failed": "Не удалось загрузить модель",
+    "retry": "Повторить",
+    "later": "Позже"
   },
   "titlebar": {
     "subtitleHistory": {

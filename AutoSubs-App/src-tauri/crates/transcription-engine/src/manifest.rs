@@ -153,7 +153,36 @@ pub enum Source {
     },
     /// A whisper.cpp GGML model — expands to `ggml-{model}.bin` from
     /// `ggerganov/whisper.cpp` (plus the optional CoreML encoder on macOS).
-    WhisperGgml { model: String },
+    WhisperGgml {
+        model: String,
+        /// Immutable `ggerganov/whisper.cpp` commit to download from. With
+        /// `sha256` set, the file goes to `<cache>/whisper/<model>-<revision>/`
+        /// and is hash-checked before it is kept.
+        #[serde(default)]
+        revision: Option<String>,
+        /// Expected SHA-256 (lowercase hex) of `ggml-{model}.bin` at `revision`,
+        /// as published in the repo's LFS metadata.
+        #[serde(default)]
+        sha256: Option<String>,
+    },
+}
+
+/// A whisper.cpp model pinned to a commit and a content hash.
+#[derive(Debug, Clone, Copy)]
+pub struct WhisperPin<'a> {
+    pub revision: &'a str,
+    pub sha256: &'a str,
+}
+
+/// The pin for whisper model `model` (the `ggml-{model}.bin` stem), if the
+/// manifest declares one.
+pub fn whisper_pin(model: &str) -> Option<WhisperPin<'static>> {
+    MANIFEST.models.iter().find_map(|e| match &e.source {
+        Source::WhisperGgml { model: m, revision: Some(revision), sha256: Some(sha256) } if m == model => {
+            Some(WhisperPin { revision, sha256 })
+        }
+        _ => None,
+    })
 }
 
 /// A single file to download. A plain string keeps the repo-relative name and
@@ -392,6 +421,37 @@ mod tests {
                     e.id
                 );
             }
+        }
+    }
+
+    /// The app stores the selected model as an index into this list, so
+    /// reordering or removing entries would silently switch users to another
+    /// model. Append new models at the end and extend this list.
+    #[test]
+    fn model_order_is_stable() {
+        let ids: Vec<&str> = MANIFEST.models.iter().map(|m| m.id.as_str()).collect();
+        let expected = ["orukeet", "parakeet", "tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en", "large-v3-turbo", "large-v3", "moonshine-tiny", "moonshine-tiny-ar", "moonshine-tiny-zh", "moonshine-tiny-ja", "moonshine-tiny-ko", "moonshine-tiny-uk", "moonshine-tiny-vi", "moonshine-base", "sense-voice", "canary", "cohere", "gigaam-v3", "gigaam-multilingual", "omni-asr-1b-ctc"];
+        assert_eq!(&ids[..expected.len()], expected.as_slice());
+    }
+
+    #[test]
+    fn whisper_models_are_pinned() {
+        for e in &MANIFEST.models {
+            let Source::WhisperGgml { model, revision, sha256 } = &e.source else { continue };
+            let rev = revision.as_deref().unwrap_or_else(|| panic!("{}: whisper model needs a revision", e.id));
+            assert!(
+                rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{}: revision must be a full commit hash",
+                e.id
+            );
+            let sha = sha256.as_deref().unwrap_or_else(|| panic!("{}: whisper model needs a sha256", e.id));
+            assert!(
+                sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "{}: sha256 must be 64 lowercase hex characters",
+                e.id
+            );
+            let pin = whisper_pin(model).expect("pinned model resolves");
+            assert_eq!(pin.sha256, sha);
         }
     }
 

@@ -1,0 +1,29 @@
+# cargo-about configuration for THIRD_PARTY_NOTICES.txt
+# (regenerate with `npm run notices` in AutoSubs-App/).
+#
+# Only licences that are actually present in the Windows release dependency
+# tree are accepted. A new crate under a licence not listed here makes the
+# generator fail, so the licence gets looked at before it ships.
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "BSL-1.0",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+    "Unlicense",
+    "CC0-1.0",
+    "0BSD",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# ring and rustls ship licence files cargo-about can't classify on its own.
+workarounds = ["ring", "rustls"]

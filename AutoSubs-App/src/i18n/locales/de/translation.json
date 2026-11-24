@@ -195,8 +195,9 @@
       "noLanguageFound": "Keine Sprache gefunden.",
       "notListedHint": "Omni-ASR unterstützt über 1600 Sprachen.",
       "useOmniAsr": "Auto mit Omni-ASR verwenden",
-      "nativeTranslation": "Modell-eigene Übersetzung",
-      "googleTranslation": "Google Translate"
+      "nativeTranslation": "Offline: Übersetzung durch das Sprachmodell",
+      "googleTranslation": "Online: nutzt Google Translate",
+      "onlineNote": "Wolke: online, Text geht an Google Translate"
     },
     "rows": {
       "format": "Format",
@@ -510,6 +511,14 @@
       "captioncentre": "CaptionCentre"
     },
     "continue": "Los geht's"
+  },
+  "firstRunDownload": {
+    "downloading": "{{model}} wird geladen",
+    "oneTime": "Einmaliger Download ({{size}}). Sie können weiterarbeiten.",
+    "ready": "{{model}} ist bereit",
+    "failed": "Modell-Download fehlgeschlagen",
+    "retry": "Erneut versuchen",
+    "later": "Später"
   },
   "titlebar": {
     "subtitleHistory": {
