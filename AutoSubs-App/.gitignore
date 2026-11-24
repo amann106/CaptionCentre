@@ -32,3 +32,6 @@ dist-ssr
 # Local environment variables (contains secrets)
 .env
 
+
+# Staging folder of scripts/build-caption-template.mjs
+.caption-template-build/

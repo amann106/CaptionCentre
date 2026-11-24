@@ -187,6 +187,43 @@ documented separately:
 - [`docs/animation-system.md`](docs/animation-system.md) - how the macro implements its animations
 - [`docs/maintainer-template-release.md`](docs/maintainer-template-release.md) - regenerating `caption-bin.drb` for a release
 
+### Rebuilding the caption template (maintainers)
+
+`AutoSubs-App/src-tauri/resources/caption-bin.drb` is what the app imports into a
+project's media pool. The Lua server expects it to hold a bin named
+**`CaptionCentre`** containing one Fusion title clip named
+**`CaptionCentre Caption <version>`**, whose comp holds the macro root tool
+**`CaptionCentre`** (wired to `MediaOut1`), where `<version>` is the string in
+`modules/caption_template_version.lua`. All three names come from
+`modules/caption_style.lua`. After any change to `autosubs-macro.setting`:
+
+1. In `AutoSubs-App/`, run `npm run build-caption-template` (optionally
+   `npm run build-caption-template -- --version cc-YYYY-MM-DD`; the default is
+   `cc-<today>`). This bakes the macro text, the version, the names and the
+   output path into **CaptionCentre - Build Caption Template.lua** in Resolve's
+   `Scripts/Utility` folder, and empties `AutoSubs-App/.caption-template-build/`.
+2. In Resolve, open a scratch project (it gets a `CaptionCentre` bin and, for
+   the length of the run, a scratch timeline) and run
+   **Workspace → Scripts → CaptionCentre - Build Caption Template**. Watch
+   **Workspace → Console**.
+3. When the Console asks, drag the clip on video track 1 of the scratch
+   timeline into the newly created `CaptionCentre` bin, which the script has
+   selected. Resolve has no scripting call that turns a timeline clip into a
+   media pool clip, so this one step is manual. The script checks the clip's
+   version stamp, names it, exports the bin to
+   `AutoSubs-App/.caption-template-build/caption-bin.drb` and removes the
+   scratch timeline.
+4. Back in `AutoSubs-App/`, run `npm run build-caption-template -- finalize`.
+   It checks the staged `.drb` holds the expected bin and clip, replaces
+   `src-tauri/resources/caption-bin.drb` (the previous one stays in the staging
+   folder) and writes the version into `modules/caption_template_version.lua`.
+   Commit both files together.
+
+The Resolve-side script never reads, writes or renames files (the Scripts Lua
+state has no `io`, `ffi`, `os.rename` or `bmd.readfile`); the Node step does all
+of that. See [`docs/maintainer-template-release.md`](docs/maintainer-template-release.md)
+for the Resolve quirks it works around.
+
 ## Platform-Specific Notes
 
 ### Windows

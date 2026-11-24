@@ -21,7 +21,8 @@
     "build:mac:x86_64": "dotenv -- npm run tauri build -- -- --no-default-features --features mac-x86_64",
     "bump-version": "node scripts/bump-version.mjs",
     "test": "node --experimental-strip-types --test \"scripts/*.test.ts\"",
-    "setup-resolve": "node scripts/setup-resolve-dev.js"
+    "setup-resolve": "node scripts/setup-resolve-dev.js",
+    "build-caption-template": "node scripts/build-caption-template.mjs"
   },
   "dependencies": {
     "@fontsource/figtree": "^5.2.10",
