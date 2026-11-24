@@ -17,14 +17,14 @@ if (platform === 'darwin') {
 } else if (platform === 'linux') {
   feature = 'linux';
 } else {
-  console.error(`[AutoSubs Dev] Unsupported platform: ${platform}`);
+  console.error(`[CaptionCentre Dev] Unsupported platform: ${platform}`);
   process.exit(1);
 }
 
 const args = ['tauri', 'dev', '--features', feature, '--', '--no-default-features'];
 
-console.log(`[AutoSubs Dev] Platform: ${platform} (${arch})`);
-console.log(`[AutoSubs Dev] Command: npx ${args.join(' ')}`);
+console.log(`[CaptionCentre Dev] Platform: ${platform} (${arch})`);
+console.log(`[CaptionCentre Dev] Command: npx ${args.join(' ')}`);
 
 const child = spawn('npx', args, { stdio: 'inherit' });
 

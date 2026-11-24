@@ -159,7 +159,7 @@ fn setup_proxy_env() {}
 /// If a Resolve server is already running (e.g. from a previous app session
 /// or before a restart), ask it to hot-reload when its version differs from
 /// the app's version. This lets updated Lua code take effect without forcing
-/// the user to relaunch the AutoSubs script in Resolve.
+/// the user to relaunch the CaptionCentre script in Resolve.
 async fn ensure_resolve_server_is_current(app_version: &str) {
     tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -239,7 +239,7 @@ fn create_main_window(app: &tauri::AppHandle) -> tauri::Result<tauri::WebviewWin
     #[allow(unused_mut)]
     let mut builder =
         tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-            .title("AutoSubs")
+            .title("CaptionCentre")
             .inner_size(780.0, 700.0)
             .decorations(true)
             .accept_first_mouse(true)
@@ -451,11 +451,11 @@ fn main() {
             // for why it isn't declared in tauri.conf.json).
             create_main_window(app.handle())?;
 
-            // Set window title to "AutoSubs" on Windows and Linux for taskbar display
+            // Set window title to "CaptionCentre" on Windows and Linux for taskbar display
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             {
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.set_title("AutoSubs");
+                    let _ = window.set_title("CaptionCentre");
                 }
             }
 

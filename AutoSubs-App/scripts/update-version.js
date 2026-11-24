@@ -88,9 +88,10 @@ function updateCargoLockFile(filePath, version) {
   try {
     const content = fs.readFileSync(filePath, 'utf-8');
     
-    // More flexible pattern for Cargo.lock - matches the autosubs package section
-    // This pattern looks for the autosubs package and updates its version
-    const pattern = /(\[\[package\]\]\nname\s*=\s*"autosubs"\n)version\s*=\s*"[\d.]+"/;
+    // More flexible pattern for Cargo.lock - matches the captioncentre package section
+    // This pattern looks for the captioncentre package and updates its version
+    // (\r?\n: the lock file is checked out with CRLF line endings on Windows)
+    const pattern = /(\[\[package\]\]\r?\nname\s*=\s*"captioncentre"\r?\n)version\s*=\s*"[\d.]+"/;
     const newContent = content.replace(pattern, `$1version = "${version}"`);
     
     if (content === newContent) {
@@ -145,7 +146,7 @@ function main() {
     version = args[0];
     const versionRegex = /^\d+\.\d+\.\d+$/;
     if (!versionRegex.test(version)) {
-      console.error('❌ Invalid version format. Use semantic versioning (e.g., 3.5.0)');
+      console.error('❌ Invalid version format. Use semantic versioning (e.g., 1.2.0)');
       process.exit(1);
     }
     console.log(`Using provided version: ${version}`);
@@ -155,7 +156,7 @@ function main() {
     console.log('  node scripts/update-version.js <version>     # Update all files to specific version');
     console.log('');
     console.log('Example:');
-    console.log('  node scripts/update-version.js 3.6.0');
+    console.log('  node scripts/update-version.js 1.2.0');
     process.exit(1);
   }
 
