@@ -59,7 +59,17 @@ local MEDIA_POOL_UNAVAILABLE = "Resolve media pool is not available"
 -- Every render job we queue is named with this prefix, and leftover jobs are
 -- only ever cleaned up by it, so it must stay unique to this app.
 local EXPORT_JOB_PREFIX = "autosubs-exported-audio-"
-local defaultTemplateImportAttempted = false
+-- Default caption template import, tracked per project (refresh_project
+-- resets it on a project switch). While the template is still missing the
+-- import is retried on later requests, but at most
+-- TEMPLATE_IMPORT_MAX_ATTEMPTS times per project and never twice within
+-- TEMPLATE_IMPORT_RETRY_SECONDS, so a project where it keeps failing is not
+-- hammered with imports by every template list refresh. A forced template
+-- refresh (the user asking for one) earns a fresh set of attempts. The last
+-- failure reason travels back in error messages so the app can show it.
+local TEMPLATE_IMPORT_MAX_ATTEMPTS = 3
+local TEMPLATE_IMPORT_RETRY_SECONDS = 10
+local templateImport = { attempts = 0, lastAttempt = nil, lastError = nil }
 local lastProjectId = project:GetUniqueId()
 -- Result of the last full media pool template scan (see get_templates):
 -- valid only while the pool fingerprint below still matches.
@@ -67,15 +77,15 @@ local templatesCache = { fingerprint = nil, list = nil }
 
 -- Refresh the cached project / mediaPool references and detect project
 -- switches. When the user opens a different Resolve project the old
--- mediaPool no longer contains the AutoSubs Caption template, so we
--- must reset the one-shot import guard so get_templates() will try
--- the import again. The template list cache is per project too.
+-- mediaPool no longer contains the caption template, so the import
+-- bookkeeping starts over and get_templates() will try the import again.
+-- The template list cache is per project too.
 local function refresh_project()
     project = projectManager:GetCurrentProject()
     mediaPool = project:GetMediaPool()
     local currentId = project:GetUniqueId()
     if currentId ~= lastProjectId then
-        defaultTemplateImportAttempted = false
+        templateImport = { attempts = 0, lastAttempt = nil, lastError = nil }
         templatesCache.fingerprint = nil
         templatesCache.list = nil
         lastProjectId = currentId
@@ -347,42 +357,110 @@ local function delete_obsolete_caption_templates(autosubsFolder, currentTemplate
     end
 end
 
--- Add default template to mediapool if not available (get version with resolve:GetVersion()[1])
-local function ensure_default_template(rootFolder)
-    local template = find_template_item(rootFolder, ANIMATED_CAPTION)
-    if template then
-        return template
+-- Unique ids of the root folder's direct subfolders, or nil when any of them
+-- can't report one (then newly imported folders can't be told apart).
+local function subfolder_ids(rootFolder)
+    local ids = {}
+    for _, folder in ipairs(safe_list(call_api(rootFolder, "GetSubFolderList"))) do
+        local id = call_api(folder, "GetUniqueId")
+        if id == nil then return nil end
+        ids[id] = true
     end
-    if defaultTemplateImportAttempted then
-        return nil
+    return ids
+end
+
+-- Root subfolders that were not there before (by unique id), or nil when
+-- that can't be determined.
+local function subfolders_added(rootFolder, beforeIds)
+    if beforeIds == nil then return nil end
+    local added = {}
+    for _, folder in ipairs(safe_list(call_api(rootFolder, "GetSubFolderList"))) do
+        local id = call_api(folder, "GetUniqueId")
+        if id == nil then return nil end
+        if not beforeIds[id] then
+            added[#added + 1] = folder
+        end
+    end
+    return added
+end
+
+-- A few clip names from the given folders, for error messages.
+local function describe_folder_contents(folders)
+    local names = {}
+    for _, folder in ipairs(folders) do
+        walk_media_pool(folder, function(clip)
+            names[#names + 1] = "'" .. tostring(clip_name(clip)) .. "'"
+            if #names >= 5 then return true end
+        end)
+        if #names >= 5 then break end
+    end
+    if #names == 0 then return "no clips" end
+    return table.concat(names, ", ")
+end
+
+-- Import caption-bin.drb from the app's resources and return the template
+-- clip, or nil plus the reason it failed.
+local function import_default_template(rootFolder)
+    if resources_path == nil or resources_path == "" then
+        return nil, "the CaptionCentre resources folder is not known (the Resolve script did not finish starting)"
+    end
+    local drbPath = join_path(resources_path, "caption-bin.drb")
+    local okExists, exists = pcall(function() return bmd.fileexists(drbPath) end)
+    if okExists and exists == false then
+        return nil, "caption-bin.drb was not found at " .. drbPath
     end
 
+    -- The bin our template is moved into, looked up before the import adds a
+    -- second one of the same name.
     local targetBin = get_root_subfolder(rootFolder, AUTOSUBS_BIN)
+    local beforeIds = subfolder_ids(rootFolder)
+
     print("Default template not found. Importing default template...")
-    defaultTemplateImportAttempted = true
     local previousFolder = nil
     pcall(function()
         previousFolder = mediaPool:GetCurrentFolder()
         mediaPool:SetCurrentFolder(rootFolder)
     end)
     local imported, importResult = pcall(function()
-        return mediaPool:ImportFolderFromFile(join_path(resources_path, "caption-bin.drb"))
+        return mediaPool:ImportFolderFromFile(drbPath)
     end)
     if previousFolder then
         pcall(function()
             mediaPool:SetCurrentFolder(previousFolder)
         end)
     end
-    if not imported or not importResult then
-        print("Failed to import default template")
-        return nil
+    if not imported then
+        return nil, "ImportFolderFromFile raised an error for " .. drbPath .. ": " .. tostring(importResult)
+    end
+    if not importResult then
+        return nil, "ImportFolderFromFile returned " .. tostring(importResult) .. " for " .. drbPath
     end
 
-    local sourceBin
-    template, sourceBin = find_template_item(rootFolder, ANIMATED_CAPTION)
+    -- Look for the template only in what the import added, so a stale copy
+    -- elsewhere in the pool is never mistaken for the fresh one.
+    local newFolders = subfolders_added(rootFolder, beforeIds)
+    local template, sourceBin
+    if newFolders ~= nil then
+        for _, folder in ipairs(newFolders) do
+            template, sourceBin = find_template_item(folder, ANIMATED_CAPTION)
+            if template then break end
+        end
+    else
+        template, sourceBin = find_template_item(rootFolder, ANIMATED_CAPTION)
+    end
+
     if not template or not sourceBin then
-        print("Imported caption bin did not contain '" .. ANIMATED_CAPTION .. "'")
-        return nil
+        local reason = "caption-bin.drb was imported from " .. drbPath ..
+            " but contains no '" .. ANIMATED_CAPTION_DISPLAY_NAME .. "' clip"
+        if newFolders ~= nil then
+            reason = reason .. " (it holds " .. describe_folder_contents(newFolders) .. ")"
+            -- Those bins were created by this import a moment ago: remove
+            -- them rather than leave a foreign bin in the user's media pool.
+            if #newFolders > 0 then
+                pcall(function() mediaPool:DeleteFolders(newFolders) end)
+            end
+        end
+        return nil, reason
     end
     if not targetBin then
         return template
@@ -392,8 +470,9 @@ local function ensure_default_template(rootFolder)
         return mediaPool:MoveClips({ template }, targetBin)
     end)
     if not moved or not moveResult then
-        print("Failed to move imported caption template into AutoSubs media pool folder")
-        return nil
+        -- The template is in the pool and usable from the imported bin.
+        print("Failed to move imported caption template into the '" .. AUTOSUBS_BIN .. "' media pool folder")
+        return template
     end
 
     delete_obsolete_caption_templates(targetBin, template)
@@ -403,6 +482,40 @@ local function ensure_default_template(rootFolder)
     end
     mediaPool:DeleteFolders({ sourceBin })
     return template
+end
+
+-- Find the bundled caption template, importing it when it is missing.
+-- Returns the template clip, or nil plus the reason it is not available.
+local function ensure_default_template(rootFolder)
+    local template = find_template_item(rootFolder, ANIMATED_CAPTION)
+    if template then
+        return template
+    end
+
+    local state = templateImport
+    if state.attempts >= TEMPLATE_IMPORT_MAX_ATTEMPTS then
+        return nil, string.format(
+            "the default caption template import failed %d times in this project and will not be retried " ..
+            "until the template list is refreshed or the project is reopened; last error: %s",
+            state.attempts, tostring(state.lastError))
+    end
+    local now = os.time()
+    if state.lastAttempt ~= nil and now - state.lastAttempt < TEMPLATE_IMPORT_RETRY_SECONDS then
+        return nil, state.lastError or "the default caption template import was attempted moments ago"
+    end
+
+    state.attempts = state.attempts + 1
+    state.lastAttempt = now
+    local importErr
+    template, importErr = import_default_template(rootFolder)
+    if template then
+        state.lastError = nil
+        return template
+    end
+    state.lastError = string.format("%s (import attempt %d of %d)",
+        tostring(importErr or "unknown error"), state.attempts, TEMPLATE_IMPORT_MAX_ATTEMPTS)
+    print("[AutoSubs] Default caption template import failed: " .. state.lastError)
+    return nil, state.lastError
 end
 
 -- Cheap structural fingerprint of the media pool: one API call per folder
@@ -435,6 +548,12 @@ get_templates = function(force)
     if not force and templatesCache.list ~= nil
         and media_pool_fingerprint(rootFolder) == templatesCache.fingerprint then
         return templatesCache.list
+    end
+
+    -- A forced refresh is the user asking again: give a template import that
+    -- gave up a fresh set of attempts (still rate limited).
+    if force then
+        templateImport.attempts = 0
     end
 
     local t = {}
@@ -1588,9 +1707,12 @@ local function get_template(rootFolder, templateName, timeline)
         templateItem = get_template_item(rootFolder, templateName)
     end
     -- If the template wasn't found, auto-import the default caption-bin.drb
-    -- if it hasn't been tried for this project yet, then retry the lookup.
+    -- (retried on later requests, see ensure_default_template), then retry
+    -- the lookup.
+    local importErr = nil
     if not templateItem and templateName ~= nil and templateName ~= "" then
-        ensure_default_template(rootFolder)
+        local _
+        _, importErr = ensure_default_template(rootFolder)
         templateItem = get_template_item(rootFolder, templateName)
     end
     if not templateItem then
@@ -1604,7 +1726,8 @@ local function get_template(rootFolder, templateName, timeline)
     end
     if not templateItem then
         return nil, nil, "Could not find subtitle template '" .. tostring(templateName) ..
-            "' in media pool (also tried 'Default Template' and '" .. ANIMATED_CAPTION .. "')"
+            "' in media pool (also tried 'Default Template' and '" .. ANIMATED_CAPTION .. "')" ..
+            (importErr and ("; default template import: " .. importErr) or "")
     end
 
     local template_frame_rate = template_frame_rate_of(templateItem, timeline)
@@ -2543,14 +2666,17 @@ function GeneratePreview(req)
 
     -- Resolve the template item
     local templateItem = get_template_item(rootFolder, templateName)
+    local importErr = nil
     if not templateItem then
         -- Template missing — trigger auto-import and retry
-        ensure_default_template(rootFolder)
+        local _
+        _, importErr = ensure_default_template(rootFolder)
         templateItem = get_template_item(rootFolder, templateName)
     end
     if not templateItem then
         return make_error("Failed to generate preview",
-            "Could not find subtitle template '" .. tostring(templateName) .. "' in media pool")
+            "Could not find subtitle template '" .. tostring(templateName) .. "' in media pool" ..
+            (importErr and ("; default template import: " .. importErr) or ""))
     end
 
     -- Add new track and place item at start of timeline (avoids overwriting existing clips)
@@ -2821,13 +2947,16 @@ function OpenPresetEdit(req)
         return { error = "Could not read the media pool" }
     end
     local templateItem = get_template_item(rootFolder, ANIMATED_CAPTION)
+    local importErr = nil
     if not templateItem then
         -- Template missing: trigger auto-import and retry.
-        ensure_default_template(rootFolder)
+        local _
+        _, importErr = ensure_default_template(rootFolder)
         templateItem = get_template_item(rootFolder, ANIMATED_CAPTION)
     end
     if not templateItem then
-        return { error = "Could not find '" .. ANIMATED_CAPTION .. "' template in media pool" }
+        return { error = "Could not find '" .. ANIMATED_CAPTION .. "' template in media pool" ..
+            (importErr and ("; default template import: " .. importErr) or "") }
     end
 
     -- Read before the protected block so the failure path below can restore

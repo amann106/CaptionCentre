@@ -12,6 +12,11 @@ local MODULES = (arg and arg[0] and arg[0]:match("(.*/)") or "./") .. "../src-ta
 
 loadstring = load -- Lua 5.3 compat for caption_style.write
 
+-- Versioned media pool name of the bundled caption template.
+local TEMPLATE_CLIP = "AutoSubs Caption 2026-09-17"
+-- Media pool bin the template lives in.
+local TEMPLATE_BIN = "AutoSubs"
+
 -- ---------------------------------------------------------------------------
 -- Fusion comp / tool mocks (enough for caption_style.apply)
 -- ---------------------------------------------------------------------------
@@ -145,7 +150,7 @@ local function make_media_pool(timeline, opts)
     for k, v in pairs(opts) do mp[k] = v end
 
     -- Simple pool: root folder holds one template clip.
-    local templateClipName = opts.templateName or "AutoSubs Caption 2026-09-17"
+    local templateClipName = opts.templateName or TEMPLATE_CLIP
     local templateClip = {
         GetClipProperty = function(_, k)
             local props = {
@@ -286,7 +291,7 @@ local function req(segs, track, extra)
         func = "AddSubtitles",
         filePath = "/tmp/luatest/tx.json",
         trackIndex = track or "1",
-        templateName = "AutoSubs Caption 2026-09-17",
+        templateName = TEMPLATE_CLIP,
         subtitleData = transcript(segs),
     }
     if extra then for k, v in pairs(extra) do r[k] = v end end
@@ -887,6 +892,195 @@ do
     r:finish_job(res.pid)
     GetExportProgress()
 end
+
+-- ---------------------------------------------------------------------------
+-- Default template import: retried while missing, rate limited, with reasons
+-- ---------------------------------------------------------------------------
+
+-- Set a local captured somewhere below fn (e.g. resources_path, which Init()
+-- would set) by walking nested upvalues.
+local function set_upvalue_deep(fn, name, value, seen)
+    seen = seen or {}
+    if seen[fn] then return false end
+    seen[fn] = true
+    local i = 1
+    while true do
+        local upName, upValue = debug.getupvalue(fn, i)
+        if not upName then break end
+        if upName == name then
+            debug.setupvalue(fn, i, value)
+            return true
+        end
+        if type(upValue) == "function" and set_upvalue_deep(upValue, name, value, seen) then
+            return true
+        end
+        i = i + 1
+    end
+    return false
+end
+check(set_upvalue_deep(AddSubtitles, "resources_path", "/tmp/luatest/resources"),
+    "test harness can set resources_path")
+
+local DRB_PATH = "/tmp/luatest/resources/caption-bin.drb"
+local fakeNow = 1000
+local realTime = os.time
+local projectSerial = 0
+
+local function make_clip(name, extra)
+    local props = { ["Clip Name"] = name, FPS = "24", Type = "Generator" }
+    for k, v in pairs(extra or {}) do props[k] = v end
+    return {
+        GetClipProperty = function(_, k)
+            if k == nil then return props end
+            note_deprecated("MediaPoolItem.GetClipProperty(key)")
+            return props[k]
+        end,
+        GetName = function() return name end,
+        GetUniqueId = function() return "clip-" .. name end,
+    }
+end
+
+-- A pool without the template; each ImportFolderFromFile call plays the
+-- next entry of `results`: "ok" adds our bin, "foreign" adds a bin without
+-- the template, anything else returns false.
+local function make_import_pool(timeline, results)
+    local pool = make_media_pool(timeline, {})
+    local nextId = 0
+    local function make_folder(name, clips)
+        nextId = nextId + 1
+        local f = { name = name, clips = clips or {}, subs = {}, id = "folder-" .. nextId }
+        function f:GetSubFolderList() return self.subs end
+        function f:GetClipList() return self.clips end
+        function f:GetName() return self.name end
+        function f:GetUniqueId() return self.id end
+        return f
+    end
+    local root = make_folder("Master", { make_clip("Some footage", { Type = "Video" }) })
+    pool.root = root
+    pool.importCalls = 0
+    pool.deletedFolders = {}
+    function pool:GetRootFolder() return root end
+    function pool:GetCurrentFolder() return root end
+    function pool:ImportFolderFromFile(path)
+        self.importCalls = self.importCalls + 1
+        self.lastImportPath = path
+        local result = results[self.importCalls] or results[#results]
+        if result == "ok" then
+            root.subs[#root.subs + 1] = make_folder(TEMPLATE_BIN, { make_clip(TEMPLATE_CLIP) })
+            return true
+        elseif result == "foreign" then
+            root.subs[#root.subs + 1] = make_folder("AutoSubs", { make_clip("Basic Template") })
+            return true
+        end
+        return false
+    end
+    function pool:DeleteFolders(list)
+        for _, dead in ipairs(list) do
+            self.deletedFolders[#self.deletedFolders + 1] = dead.name
+            for i = #root.subs, 1, -1 do
+                if root.subs[i] == dead then table.remove(root.subs, i) end
+            end
+        end
+        return true
+    end
+    function pool:MoveClips() return true end
+    function pool:DeleteClips() return true end
+    return pool
+end
+
+-- A fresh project (the import bookkeeping is per project) with a pool that
+-- lacks the template.
+local function import_scenario(name, results, drbExists)
+    projectSerial = projectSerial + 1
+    local id = "import-proj-" .. projectSerial
+    tl = make_timeline({})
+    mp = make_import_pool(tl, results)
+    wire_project(tl, mp)
+    project.GetUniqueId = function() return id end
+    bmd.fileexists = function(path) return drbExists ~= false and path == DRB_PATH end
+    print("\n=== " .. name .. " ===")
+    return mp
+end
+
+local function send_at(time)
+    fakeNow = time
+    return AddSubtitles(req({ { 0, 1 } }, "1"))
+end
+
+os.time = function(t)
+    if t then return realTime(t) end
+    return fakeNow
+end
+
+-- T1: the .drb is missing -> no import call, and the reason reaches the app.
+do
+    local pool = import_scenario("template missing, caption-bin.drb missing", { "ok" }, false)
+    local r = send_at(1000)
+    check(r and r.error == "Template not found", "Template not found error", tostring(r and r.error))
+    check(r and tostring(r.detail):find("caption-bin.drb was not found at " .. DRB_PATH, 1, true) ~= nil,
+        "detail says the .drb is missing", tostring(r and r.detail))
+    check(pool.importCalls == 0, "ImportFolderFromFile not called", tostring(pool.importCalls))
+end
+
+-- T2: a failed import is retried on a later request, but not immediately.
+do
+    local pool = import_scenario("failed import retried later", { "fail", "ok" })
+    local r = send_at(1000)
+    check(r and r.error == "Template not found", "first request fails", tostring(r and r.error))
+    check(r and tostring(r.detail):find("ImportFolderFromFile returned false", 1, true) ~= nil,
+        "detail names the failing call", tostring(r and r.detail))
+    check(r and tostring(r.detail):find("attempt 1 of 3", 1, true) ~= nil, "detail counts the attempt",
+        tostring(r and r.detail))
+    check(pool.lastImportPath == DRB_PATH, "imports the bundled .drb", tostring(pool.lastImportPath))
+
+    r = send_at(1005)
+    check(pool.importCalls == 1, "no second import within the retry interval", tostring(pool.importCalls))
+    check(r and tostring(r.detail):find("ImportFolderFromFile returned false", 1, true) ~= nil,
+        "rate-limited request still reports the reason", tostring(r and r.detail))
+
+    r = send_at(1011)
+    check(pool.importCalls == 2, "retried after the interval", tostring(pool.importCalls))
+    check(r and r.ok == true, "captions placed once the import worked", tostring(r and r.error) .. " " ..
+        tostring(r and r.detail))
+end
+
+-- T3: gives up after the attempt limit; a forced template refresh re-arms it;
+-- a project switch starts over.
+do
+    local pool = import_scenario("import gives up after the limit", { "fail" })
+    send_at(2000)
+    send_at(2011)
+    send_at(2022)
+    local r = send_at(2033)
+    check(pool.importCalls == 3, "three attempts, no more", tostring(pool.importCalls))
+    check(r and tostring(r.detail):find("will not be retried", 1, true) ~= nil,
+        "detail says it gave up", tostring(r and r.detail))
+
+    fakeNow = 2044
+    GetTemplates(true)
+    check(pool.importCalls == 4, "forced template refresh retries", tostring(pool.importCalls))
+
+    local id = "import-proj-switched"
+    project.GetUniqueId = function() return id end
+    send_at(2045)
+    check(pool.importCalls == 5, "project switch resets the attempts", tostring(pool.importCalls))
+end
+
+-- T4: a .drb without our template (e.g. an upstream AutoSubs bin): the bin it
+-- created is removed again and the error says what it held.
+do
+    local pool = import_scenario("imported bin without the template", { "foreign" })
+    local r = send_at(3000)
+    check(r and tostring(r.detail):find("contains no", 1, true) ~= nil, "detail says the clip is missing",
+        tostring(r and r.detail))
+    check(r and tostring(r.detail):find("'Basic Template'", 1, true) ~= nil, "detail lists what it held",
+        tostring(r and r.detail))
+    check(#pool.deletedFolders == 1 and #pool.root.subs == 0, "foreign imported bin removed",
+        tostring(#pool.deletedFolders))
+end
+
+os.time = realTime
+bmd.fileexists = function() return false end
 
 -- D1: no deprecated calling conventions anywhere in the scenarios above
 -- (Timeline.GetSetting(name), GetItemsInTrack, GetClipProperty(name)).
