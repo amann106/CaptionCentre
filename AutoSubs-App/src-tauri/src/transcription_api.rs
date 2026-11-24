@@ -292,10 +292,10 @@ pub async fn transcribe_audio<R: Runtime>(
     let options_log = TranscribeOptionsLogView::from(&options);
     match serde_json::to_string(&options_log) {
         Ok(j) => {
-            tracing::info!(target: "autosubs::transcribe", "transcribe_audio: starting options={}", j)
+            tracing::info!(target: "captioncentre::transcribe", "transcribe_audio: starting options={}", j)
         }
         Err(_) => {
-            tracing::info!(target: "autosubs::transcribe", "transcribe_audio: starting (options failed to serialize)")
+            tracing::info!(target: "captioncentre::transcribe", "transcribe_audio: starting (options failed to serialize)")
         }
     }
 
@@ -612,7 +612,7 @@ pub async fn transcribe_audio<R: Runtime>(
             transcript.processing_time_sec = start_time.elapsed().as_secs();
 
             tracing::info!(
-                target: "autosubs::transcribe",
+                target: "captioncentre::transcribe",
                 "transcribe_audio: success ({}s, segments={}, speakers={}, language={})",
                 transcript.processing_time_sec,
                 transcript.segments.len(),
@@ -621,7 +621,7 @@ pub async fn transcribe_audio<R: Runtime>(
             );
 
             // Optional deep-debug dump controlled by env var.
-            if std::env::var("AUTOSUBS_DEBUG_TRANSCRIPT").ok().as_deref() == Some("1") {
+            if std::env::var("CAPTIONCENTRE_DEBUG_TRANSCRIPT").ok().as_deref() == Some("1") {
                 match serde_json::to_string_pretty(&transcript) {
                     Ok(json) => tracing::debug!("final transcript JSON:\n{}", json),
                     Err(e) => tracing::warn!("failed to serialize transcript for debug: {}", e),
