@@ -1,3 +1,5 @@
+Historical note inherited from AutoSubs (macOS maintainer history); kept for reference.
+
 # Resident bridge loop breaks Fusion (3.10.0 regression) — investigation & fix plan
 
 > **Historical record.** This investigation was written against upstream AutoSubs 3.10.0, so
@@ -48,7 +50,7 @@ need Fix 2 (`fusion:RunScript`) or Fix 3 (a trampoline). Both still run through
   Utility > AutoSubs frees the executor without restarting Resolve.
 * Copy: `RESOLVE_OFFLINE_MESSAGE`, the `titlebar.resolve.tooltip.openResolve`
   string in all 8 locales, `release-notes.md`, `AGENTS.md`, `README.md`,
-  `caption-styles.md`, `docs/arch-linux.md`.
+  `caption-styles.md`.
 
 **Not done:** Fix 4 (fewer prefs reads, slower disconnected polling). It is
 optional now that the loop no longer runs in the executor state; revisit only

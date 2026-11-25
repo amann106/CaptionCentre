@@ -11,7 +11,6 @@ I welcome contributions from everyone. I will try to review any pull requests as
 - **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
 - **[AGENTS.md](AGENTS.md)** - AI agent context with architecture gotchas and bridge details
 - **Test helpers** - `AutoSubs-App/tests/bridge_harness/` (runs the real launcher under LuaJIT with a mock Resolve) and `AutoSubs-App/tests/mock_resolve_test.lua` (Lua module tests against a mock Resolve)
-- **[Arch Linux](docs/arch-linux.md)** - Dependency mapping, Wayland compositing, and Resolve paths on Arch
 
 ## Dev Setup
 

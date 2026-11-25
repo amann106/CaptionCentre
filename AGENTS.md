@@ -35,7 +35,7 @@ flowchart TD
 
 ### 2. Local AI Execution & Cargo Features
 * **Engines**: Transcription is handled by `whisper-rs` (C++ bindings) and `transcribe-rs` (ONNX via `ort` for Moonshine/Parakeet). Diarization is a custom Pyannote port in Rust ([diarize](AutoSubs-App/src-tauri/crates/diarize)).
-* **Platform Features**: Acceleration requires explicit Cargo features during compile-time:
+* **Platform Features** (the macOS and Linux features and commands below are inherited from AutoSubs, unsupported in CaptionCentre): Acceleration requires explicit Cargo features during compile-time:
   * **macOS (Apple Silicon)**: `--features mac-aarch` (Metal + CoreML).
   * **Windows**: `--features windows` (Vulkan + DirectML).
   * **Linux**: `--features linux` (Vulkan).
@@ -116,7 +116,7 @@ Always install dependencies inside `AutoSubs-App/` and compile using these targe
 | **Run Dev Mode (Auto)** | `AutoSubs-App/` | `npm run dev` |
 | **Run Dev (Linux/Win)** | `AutoSubs-App/` | `npm run dev:linux` / `npm run dev:win` |
 | **Build Web Assets** | `AutoSubs-App/` | `npm run build:web` |
-| **Build Windows installer** | `AutoSubs-App/` | `npm run build:win` (cargo target dir `C:\t`; fetch dependencies first with `tools\fetch-windows-deps.ps1`) |
+| **Build Windows installer** | `AutoSubs-App/` | `npm run build:win` (use a short `CARGO_TARGET_DIR` such as a top-level folder, to avoid Windows path-length limits; fetch dependencies first with `tools\fetch-windows-deps.ps1`) |
 | **Install Resolve dev launcher** | `AutoSubs-App/` | `npm run setup-resolve` (re-run after editing any Lua module) |
 | **Rebuild caption template** | `AutoSubs-App/` | `npm run build-caption-template`, run the script in Resolve, then `npm run build-caption-template -- finalize` |
 | **Regenerate licence notices** | `AutoSubs-App/` | `npm run notices` |

@@ -85,11 +85,6 @@ For editing `.setting` files, the **[Fusion Setting Highlighter](https://github.
 
 **Installation:**
 
-macOS / Linux:
-```bash
-curl -fsSL https://raw.githubusercontent.com/tmoroney/fusion-setting-highlighter/master/scripts/install.sh | sh
-```
-
 Windows (PowerShell):
 ```powershell
 irm https://raw.githubusercontent.com/tmoroney/fusion-setting-highlighter/master/scripts/install.ps1 | iex
