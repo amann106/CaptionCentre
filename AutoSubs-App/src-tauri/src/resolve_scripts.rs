@@ -26,6 +26,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::Serialize;
 
 use crate::resolve_bridge::{fusion_support_dir, mailbox_dir};
 
@@ -41,19 +44,120 @@ const EXECUTABLE_PLACEHOLDER: &[u8] = b"[[__CC_APP_EXECUTABLE__]]";
 // launcher reports the missing mailbox instead of guessing a path.
 const MAILBOX_PLACEHOLDER: &[u8] = b"__CC_MAILBOX_DIR__";
 
-/// Entry point from Tauri setup. Never fails the app: anything unexpected is a
-/// `tracing::warn` and we move on.
+/// Emitted with a [`ScriptInstallStatus`] whenever the startup install (or a
+/// retry) finishes. Matched by the frontend
+/// (src/components/dialogs/resolve-script-install-notice.tsx).
+pub(crate) const SCRIPT_INSTALL_STATUS_EVENT: &str = "resolve-script-install-status";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptInstallState {
+    /// Not attempted (dev builds never install the production launcher).
+    NotRun,
+    /// Resolve's support folder does not exist: Resolve is not installed or
+    /// has never been opened. Not a failure; the install runs once it exists.
+    WaitingForResolve,
+    Installed,
+    Failed,
+}
+
+/// Result of the last launcher install, for the in-app notice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptInstallStatus {
+    pub state: ScriptInstallState,
+    /// Why it failed (`Failed` only).
+    pub error: Option<String>,
+    /// The folder the launcher goes into (Resolve's Scripts/Utility).
+    pub scripts_folder: Option<String>,
+}
+
+static LAST_STATUS: Mutex<ScriptInstallStatus> = Mutex::new(ScriptInstallStatus {
+    state: ScriptInstallState::NotRun,
+    error: None,
+    scripts_folder: None,
+});
+
+/// Resolve's Scripts/Utility folder, where the launcher is written.
+fn utility_dir(support: &Path) -> PathBuf {
+    support.join("Fusion").join("Scripts").join("Utility")
+}
+
+fn status_for(result: &Result<(), String>) -> ScriptInstallStatus {
+    ScriptInstallStatus {
+        state: if result.is_ok() { ScriptInstallState::Installed } else { ScriptInstallState::Failed },
+        error: result.as_ref().err().cloned(),
+        scripts_folder: fusion_support_dir().map(|s| utility_dir(&s).display().to_string()),
+    }
+}
+
+fn set_status(status: ScriptInstallStatus) {
+    if let Ok(mut last) = LAST_STATUS.lock() {
+        *last = status;
+    }
+}
+
+fn current_status() -> ScriptInstallStatus {
+    LAST_STATUS.lock().map(|s| s.clone()).unwrap_or(ScriptInstallStatus {
+        state: ScriptInstallState::NotRun,
+        error: None,
+        scripts_folder: None,
+    })
+}
+
+/// Record an install result, log a failure and tell the frontend.
+fn record_result<R: tauri::Runtime>(app: &tauri::AppHandle<R>, result: &Result<(), String>) -> ScriptInstallStatus {
+    use tauri::Emitter;
+    if let Err(e) = result {
+        tracing::warn!("resolve script install failed: {e}");
+    }
+    let status = status_for(result);
+    set_status(status.clone());
+    let _ = app.emit(SCRIPT_INSTALL_STATUS_EVENT, &status);
+    status
+}
+
+/// The last install result, so a frontend that loads after the install
+/// finished still shows its notice.
+#[tauri::command]
+pub fn resolve_script_install_status() -> ScriptInstallStatus {
+    current_status()
+}
+
+/// The notice's "Try again": runs the startup install once more and returns
+/// the new result. Dev builds and machines without Resolve's folder return the
+/// current status unchanged.
+#[tauri::command]
+pub async fn retry_resolve_script_install(app: tauri::AppHandle) -> ScriptInstallStatus {
+    if cfg!(debug_assertions) || !fusion_support_dir().is_some_and(|p| p.is_dir()) {
+        return current_status();
+    }
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || install(&handle, false))
+        .await
+        .unwrap_or_else(|e| Err(format!("install task failed: {e}")));
+    record_result(&app, &result)
+}
+
+/// Entry point from Tauri setup. Never fails the app: a failure is logged,
+/// kept for [`resolve_script_install_status`] and sent to the frontend as
+/// [`SCRIPT_INSTALL_STATUS_EVENT`], which shows the user a notice.
 pub fn install_resolve_scripts(app: &tauri::AppHandle) {
     // Resolve creates its per-user support dir on first launch, which can
     // happen after CaptionCentre starts — wait for it rather than skipping
     // script installation for the whole session. We still never create the
     // tree ourselves, so on machines without Resolve this thread just sleeps.
+    if !fusion_support_dir().is_some_and(|p| p.is_dir()) {
+        set_status(ScriptInstallStatus {
+            state: ScriptInstallState::WaitingForResolve,
+            error: None,
+            scripts_folder: None,
+        });
+    }
     while !fusion_support_dir().is_some_and(|p| p.is_dir()) {
         std::thread::sleep(std::time::Duration::from_secs(5));
     }
-    if let Err(e) = install(app, false) {
-        tracing::warn!("resolve script install skipped: {e}");
-    }
+    record_result(app, &install(app, false));
 }
 
 /// Installer-time entry point (`captioncentre --install-resolve-scripts`,
@@ -78,7 +182,7 @@ fn install<R: tauri::Runtime>(app: &tauri::AppHandle<R>, create_tree: bool) -> R
     if !support.is_dir() && !create_tree {
         return Ok(());
     }
-    let utility = support.join("Fusion").join("Scripts").join("Utility");
+    let utility = utility_dir(&support);
 
     let resource_dir = app
         .path()
@@ -306,6 +410,20 @@ fn windows_lua_path_bytes(p: &Path) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_status_reports_failures_with_the_reason() {
+        let failed = status_for(&Err("write C:/x: Access is denied. (os error 5)".into()));
+        assert_eq!(failed.state, ScriptInstallState::Failed);
+        assert_eq!(failed.error.as_deref(), Some("write C:/x: Access is denied. (os error 5)"));
+        let ok = status_for(&Ok(()));
+        assert_eq!(ok.state, ScriptInstallState::Installed);
+        assert_eq!(ok.error, None);
+        let json = serde_json::to_value(&failed).unwrap();
+        assert_eq!(json["state"], "failed");
+        assert!(json.get("scriptsFolder").is_some());
+        assert_eq!(serde_json::to_value(ScriptInstallState::WaitingForResolve).unwrap(), "waitingForResolve");
+    }
 
     #[test]
     fn substitute_replaces_both_placeholders() {

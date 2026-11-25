@@ -4,7 +4,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager"
 import { openUrl } from "@tauri-apps/plugin-opener"
 import { platform } from "@tauri-apps/plugin-os"
 import { getVersion as getAppVersion } from "@tauri-apps/api/app"
-import { AlertCircle, ExternalLink, Terminal } from "lucide-react"
+import { AlertCircle, ChevronRight, ExternalLink, Terminal } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import {
@@ -18,6 +18,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "../ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 
 interface ErrorReportDialogProps {
   open: boolean
@@ -150,6 +155,22 @@ export function ErrorReportDialog({
             {message}
           </AlertDialogDescription>
         </AlertDialogHeader>
+
+        {/* The raw engine or Resolve text, for whoever helps the user. Closed
+            by default so the plain message above is what is read first. */}
+        {detail && detail !== message && (
+          <Collapsible>
+            <CollapsibleTrigger className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+              <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
+              {t("errorDialog.technicalDetails")}
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-xs select-text">
+                {detail}
+              </pre>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
 
         <AlertDialogFooter className="pt-3">
           <Button

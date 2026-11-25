@@ -412,6 +412,9 @@ fn main() {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
+            // Opened from Resolve: tell the frontend now rather than on the
+            // next poll tick, so it switches to DaVinci Resolve mode at once.
+            resolve_launcher::check_launch_request(app);
         }));
         if !cfg!(debug_assertions) {
             // Restore the previous window geometry on launch. VISIBLE is excluded:
@@ -533,6 +536,11 @@ fn main() {
             // can't replay it before our first request.
             resolve_bridge::clear_stale_request();
 
+            // Notice launch requests from Workspace > Scripts > CaptionCentre
+            // (this start, and later ones while the app runs) so the frontend
+            // switches to DaVinci Resolve mode. See resolve_launcher.rs.
+            resolve_launcher::watch_launch_requests(app.handle().clone());
+
             // Release builds install/refresh the Resolve launcher themselves so
             // app updates land it without a reinstall (and remove the 3.10.0
             // startup scriptlib). Dev builds must not: setup-resolve owns the
@@ -577,7 +585,10 @@ fn main() {
             cli::install_cli_command,
             cli::uninstall_cli_command,
             resolve_launcher::open_from_resolve_status,
-            resolve_launcher::set_open_from_resolve
+            resolve_launcher::set_open_from_resolve,
+            resolve_launcher::take_resolve_launch,
+            resolve_scripts::resolve_script_install_status,
+            resolve_scripts::retry_resolve_script_install
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tauri application")
@@ -622,7 +633,27 @@ fn main() {
                     // The Lua bridge stays resident in Resolve after it is
                     // started from Workspace > Scripts, so reopening the app
                     // reconnects without re-running the script — it must NOT
-                    // be told to exit when the app quits. Just exit.
+                    // be told to exit when the app quits.
+                    //
+                    // An audio export in Resolve mutes tracks, moves to the
+                    // Deliver page and changes render settings until it ends.
+                    // If one may be running, cancel it first so Resolve
+                    // restores all of that now (bounded; the window is
+                    // already gone), then exit.
+                    if resolve_bridge::export_may_be_active() {
+                        let app_handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            resolve_bridge::cancel_export_before_exit().await;
+                            app_handle.exit(0);
+                        });
+                        // last resort hard exit after the cancel's own bound
+                        std::thread::spawn(|| {
+                            std::thread::sleep(Duration::from_millis(7000));
+                            std::process::exit(0);
+                        });
+                        return;
+                    }
+
                     #[cfg(target_os = "windows")]
                     {
                         app.exit(0);

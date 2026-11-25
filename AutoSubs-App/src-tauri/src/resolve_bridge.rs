@@ -41,7 +41,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use once_cell::sync::Lazy;
@@ -89,6 +89,14 @@ const MAX_BUSY_WAIT: Duration = Duration::from_secs(60);
 /// Serialises mailbox requests: only one request file exists at a time.
 static REQUEST_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// True from the moment an ExportAudio request is sent until a response says
+/// the export is over (see `export_activity_after`). While it is true, closing
+/// the app first sends CancelExport so the Lua side stops the render and
+/// restores the user's audio tracks, In/Out marks, page and render settings.
+/// The Lua side also restores on its own when a render ends unwatched, so
+/// this is the fast path, not the only one.
+static EXPORT_MAY_BE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Deserialize)]
 pub struct ResolveBridgeArgs {
@@ -375,11 +383,63 @@ fn remove_with_retry(path: &Path) {
 /// raw response body. Used internally for version probes and hot-reload
 /// requests; the command below is the public frontend-facing entry point.
 pub async fn send_resolve_payload(
-    mut payload: serde_json::Value,
+    payload: serde_json::Value,
     timeout: Duration,
 ) -> Result<String, String> {
     let _guard = REQUEST_LOCK.lock().await;
 
+    let func = request_func(&payload);
+    if func == "ExportAudio" {
+        // Set before sending: a response that never arrives may still mean
+        // Resolve started the export.
+        EXPORT_MAY_BE_ACTIVE.store(true, Ordering::SeqCst);
+    }
+    let result = send_locked(payload, timeout).await;
+    if let Some(active) = export_activity_after(&func, &result) {
+        EXPORT_MAY_BE_ACTIVE.store(active, Ordering::SeqCst);
+    }
+    result
+}
+
+/// What a bridge response says about a running audio export: `Some(true)` an
+/// export is running, `Some(false)` none is, `None` this response does not
+/// tell (other requests, transport errors).
+fn export_activity_after(func: &str, result: &Result<String, String>) -> Option<bool> {
+    let body: serde_json::Value = serde_json::from_str(result.as_ref().ok()?).ok()?;
+    let flag = |key: &str| body.get(key).and_then(|v| v.as_bool());
+    match func {
+        "ExportAudio" => Some(flag("started") == Some(true)),
+        "GetExportProgress" => (flag("active") == Some(false)).then_some(false),
+        "CancelExport" => {
+            let nothing_running = body
+                .get("message")
+                .and_then(|m| m.as_str())
+                .is_some_and(|m| m.starts_with("No export in progress"));
+            (flag("success") == Some(true) || nothing_running).then_some(false)
+        }
+        _ => None,
+    }
+}
+
+/// True when an audio export the app started in Resolve may still be running.
+pub fn export_may_be_active() -> bool {
+    EXPORT_MAY_BE_ACTIVE.load(Ordering::SeqCst)
+}
+
+/// Called when the app is closing during an audio export: ask Resolve to stop
+/// the render and put the user's project back. Bounded, so a busy or closed
+/// Resolve never keeps the app from exiting; if it does not get through, the
+/// Lua side restores by itself once the render ends.
+pub async fn cancel_export_before_exit() {
+    let request = send_resolve_payload(json!({"func": "CancelExport"}), Duration::from_secs(4));
+    match tokio::time::timeout(Duration::from_secs(5), request).await {
+        Ok(Ok(body)) => tracing::info!(response = %clip_for_log(&body), "cancelled the audio export before exit"),
+        Ok(Err(e)) => tracing::warn!(error = %clip_for_log(&e), "could not cancel the audio export before exit"),
+        Err(_) => tracing::warn!("timed out cancelling the audio export before exit"),
+    }
+}
+
+async fn send_locked(mut payload: serde_json::Value, timeout: Duration) -> Result<String, String> {
     let dir = mailbox_dir()?;
     fs::create_dir_all(&dir)
         .map_err(|e| format!("could not create mailbox directory {}: {}", dir.display(), e))?;
@@ -467,7 +527,89 @@ async fn wait_for_response(dir: &Path, id: &str, timeout: Duration) -> Result<St
 #[tauri::command]
 pub async fn resolve_bridge(args: ResolveBridgeArgs) -> Result<String, String> {
     let timeout = Duration::from_secs(args.timeout_secs.unwrap_or(180));
-    send_resolve_payload(args.payload, timeout).await
+    let func = request_func(&args.payload);
+    let result = send_resolve_payload(args.payload, timeout).await;
+    log_bridge_outcome(&func, &result);
+    result
+}
+
+/// The request name (`func`) of a bridge payload, for log lines.
+fn request_func(payload: &serde_json::Value) -> String {
+    payload
+        .get("func")
+        .and_then(|v| v.as_str())
+        .unwrap_or("<no func>")
+        .to_string()
+}
+
+/// Longest error text copied into one log line; `detail` can hold a whole
+/// Lua traceback.
+const LOG_ERROR_MAX_CHARS: usize = 600;
+
+fn clip_for_log(s: &str) -> String {
+    if s.chars().count() <= LOG_ERROR_MAX_CHARS {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(LOG_ERROR_MAX_CHARS).collect();
+    out.push('…');
+    out
+}
+
+/// The failure a Lua handler reported inside a successful bridge response, in
+/// the shapes `throwIfError` in src/api/resolve-api.ts understands:
+/// `{ error: "short", detail?, code? }` or `{ error: true, message, detail? }`,
+/// either at the top level or nested under `result` (AddSubtitles).
+/// Returns `None` for a response that reports no error.
+fn response_error(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let error_of = |obj: &serde_json::Value| -> Option<String> {
+        let err = obj.get("error")?;
+        let short = match err {
+            serde_json::Value::String(s) if !s.is_empty() => s.clone(),
+            serde_json::Value::Bool(true) => obj
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("Resolve reported an error")
+                .to_string(),
+            _ => return None,
+        };
+        let mut text = short;
+        if let Some(code) = obj.get("code").and_then(|c| c.as_str()).filter(|c| !c.is_empty()) {
+            text.push_str(&format!(" [code={code}]"));
+        }
+        if let Some(detail) = obj.get("detail").and_then(|d| d.as_str()).filter(|d| !d.is_empty()) {
+            text.push_str(&format!(" (detail: {detail})"));
+        }
+        Some(text)
+    };
+    error_of(&value).or_else(|| value.get("result").and_then(error_of))
+}
+
+/// Write failed bridge requests to the app log so "Copy Logs & Report"
+/// carries the cause. Two kinds of failure:
+///
+/// * transport errors (bridge offline, timeout, mailbox I/O): `Err`;
+/// * errors a Lua handler reported in its response body (for example
+///   AddSubtitles' "Template not found"): `Ok` with an `error` field.
+///
+/// The one thing not logged is "bridge offline" for GetTimelineInfo: the
+/// frontend polls with it every few seconds while Resolve is disconnected, so
+/// logging it would fill the log with the same line.
+fn log_bridge_outcome(func: &str, result: &Result<String, String>) {
+    match result {
+        Err(e) => {
+            if func == "GetTimelineInfo" && e == RESOLVE_OFFLINE_MESSAGE {
+                tracing::trace!(func, "resolve bridge: offline (timeline poll)");
+            } else {
+                tracing::warn!(func, error = %clip_for_log(e), "resolve bridge request failed");
+            }
+        }
+        Ok(body) => {
+            if let Some(err) = response_error(body) {
+                tracing::warn!(func, error = %clip_for_log(&err), "resolve bridge: Resolve reported an error");
+            }
+        }
+    }
 }
 
 /// Queries the Resolve server for its version. Returns `None` if the server
@@ -493,6 +635,58 @@ pub async fn reload_resolve_server() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn response_error_finds_lua_failures() {
+        // AddSubtitles nests its result; this is the real "Template not found" shape.
+        let nested = r#"{"message":"Job completed","result":{"error":"Template not found","detail":"no clip named X","code":null}}"#;
+        assert_eq!(
+            response_error(nested).as_deref(),
+            Some("Template not found (detail: no clip named X)")
+        );
+        // Legacy `{ error: true, message }` shape (GetExportProgress).
+        let legacy = r#"{"error":true,"message":"Export failed","detail":""}"#;
+        assert_eq!(response_error(legacy).as_deref(), Some("Export failed"));
+        // Top-level string error with a code.
+        let coded = r#"{"error":"Clips blocked","code":"clips_blocked"}"#;
+        assert_eq!(response_error(coded).as_deref(), Some("Clips blocked [code=clips_blocked]"));
+        // Successes and non-objects report nothing.
+        assert_eq!(response_error(r#"{"message":"Job completed","result":{"ok":true}}"#), None);
+        assert_eq!(response_error(r#"{"error":false}"#), None);
+        assert_eq!(response_error(r#"{"error":""}"#), None);
+        assert_eq!(response_error(r#"[{"name":"Subtitle"}]"#), None);
+        assert_eq!(response_error("not json"), None);
+    }
+
+    #[test]
+    fn export_activity_follows_export_responses() {
+        let ok = |s: &str| Ok::<String, String>(s.to_string());
+        assert_eq!(export_activity_after("ExportAudio", &ok(r#"{"started":true,"pid":"j"}"#)), Some(true));
+        assert_eq!(export_activity_after("ExportAudio", &ok(r#"{"error":true,"message":"x"}"#)), Some(false));
+        // A lost response leaves the flag as it was (set before sending).
+        assert_eq!(export_activity_after("ExportAudio", &Err("timeout".into())), None);
+        assert_eq!(export_activity_after("GetExportProgress", &ok(r#"{"active":true,"progress":40}"#)), None);
+        assert_eq!(
+            export_activity_after("GetExportProgress", &ok(r#"{"active":false,"completed":true}"#)),
+            Some(false)
+        );
+        assert_eq!(export_activity_after("CancelExport", &ok(r#"{"success":true}"#)), Some(false));
+        assert_eq!(
+            export_activity_after("CancelExport", &ok(r#"{"success":false,"message":"No export in progress to cancel"}"#)),
+            Some(false)
+        );
+        assert_eq!(
+            export_activity_after("CancelExport", &ok(r#"{"success":false,"message":"Failed to cancel export: x"}"#)),
+            None
+        );
+        assert_eq!(export_activity_after("GetTimelineInfo", &ok(r#"{"active":false}"#)), None);
+    }
+
+    #[test]
+    fn request_func_reads_the_payload_name() {
+        assert_eq!(request_func(&json!({"func": "AddSubtitles"})), "AddSubtitles");
+        assert_eq!(request_func(&json!({})), "<no func>");
+    }
 
     fn resp(id: &str, chunks: &[&str]) -> String {
         let mut s = format!("CCRESP 1 {} {}\r\n", id, chunks.len());

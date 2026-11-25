@@ -19,9 +19,21 @@ import { useCaptionPresets } from "@/components/captions/use-caption-presets";
 import { useResolveTemplates } from "@/components/captions/use-resolve-templates";
 import {
   applyStylesToTimeline,
-  checkTrackConflicts,
-  type ConflictInfo,
+  findTimelineCaptions,
+  type CaptionMode,
+  type TimelineCaptions,
 } from "@/api/resolve-api";
+import { RemoveCaptionsDialog } from "@/components/dialogs/remove-captions-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -45,6 +57,7 @@ interface OutputPanelProps {
     selectedOutputTrack: string,
     templateName: string,
     presetSettings?: Record<string, unknown>,
+    captionMode?: CaptionMode,
   ) => Promise<void>;
   onExport: (format: ExportFormat) => Promise<void>;
   isAdding: boolean;
@@ -90,8 +103,13 @@ export function OutputPanel({
   // leaving file export available.
   const editorConnected = isConnected && !isStandalone;
 
-  const { subtitles, speakers, updateSpeakers, currentSubtitleDocumentFilename } =
-    useSubtitleDocument();
+  const {
+    subtitles,
+    speakers,
+    updateSpeakers,
+    currentSubtitleDocumentFilename,
+    flushPendingSubtitleSave,
+  } = useSubtitleDocument();
 
   const { captionStyle, selectedOutputTrack } = useSettingsStore(
     useShallow((s) => ({
@@ -130,8 +148,17 @@ export function OutputPanel({
   const [editing, setEditing] = React.useState<
     { preset: CaptionPreset | null } | null
   >(null);
-  const [conflictInfo, setConflictInfo] = React.useState<ConflictInfo | null>(null);
   const [isApplyingStyles, setIsApplyingStyles] = React.useState(false);
+  const [confirmRestyle, setConfirmRestyle] = React.useState(false);
+  // A send waiting on "Remove the previous captions?". Holds what was
+  // resolved at click time so the answer sends exactly what the user asked for.
+  const [pendingSend, setPendingSend] = React.useState<{
+    track: string;
+    templateName: string;
+    presetSettings?: Record<string, unknown>;
+    captions: TimelineCaptions;
+  } | null>(null);
+  const [isCheckingCaptions, setIsCheckingCaptions] = React.useState(false);
 
   // Tear the sheet down only after its exit animation has run. `expanded`
   // stays true throughout, which is what keeps the transcript from popping in
@@ -148,31 +175,6 @@ export function OutputPanel({
   React.useEffect(() => {
     if (!expanded || !editorConnected) setEditing(null);
   }, [expanded, editorConnected]);
-
-  // ── Conflict check ──────────────────────────────────────────────────────
-  // Runs whether or not the sheet is open: the warning belongs in the summary
-  // row so it is read *before* the send button is pressed.
-  const shouldCheckConflicts =
-    editorConnected && isResolve && !!currentSubtitleDocumentFilename && !!selectedOutputTrack;
-
-  React.useEffect(() => {
-    if (!shouldCheckConflicts) {
-      setConflictInfo(null);
-      return;
-    }
-    let cancelled = false;
-    checkTrackConflicts(currentSubtitleDocumentFilename!, selectedOutputTrack)
-      .then((info) => {
-        if (!cancelled) setConflictInfo(info);
-      })
-      .catch((err) => {
-        console.warn("Track conflict check failed:", err);
-        if (!cancelled) setConflictInfo(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [shouldCheckConflicts, currentSubtitleDocumentFilename, selectedOutputTrack]);
 
   // ── Derived state ───────────────────────────────────────────────────────
   const outputTracks = timelineInfo?.outputTracks ?? [];
@@ -211,7 +213,7 @@ export function OutputPanel({
     summaryParts.push(t("captions.speakerCount", { count: speakers.length }));
   }
 
-  const showWarning = Boolean(conflictInfo?.hasConflicts) || needsStyleChoice;
+  const showWarning = needsStyleChoice;
 
   // ── Actions ─────────────────────────────────────────────────────────────
   function handleToggle() {
@@ -235,11 +237,51 @@ export function OutputPanel({
       captionStyle,
       presets.getPreset,
     );
+    const track = selectedOutputTrack;
 
+    // Ask on every send whether captions already on the timeline (any video
+    // track, caption clips only) should go. Without captions there is
+    // nothing to ask. Lua then picks the track: see choose_caption_track in
+    // autosubs_core.lua.
+    if (isResolve && currentSubtitleDocumentFilename) {
+      let captions: TimelineCaptions | null = null;
+      setIsCheckingCaptions(true);
+      try {
+        await flushPendingSubtitleSave();
+        captions = await findTimelineCaptions();
+      } catch (err) {
+        // Without an answer, send as before: nothing is removed, and Lua
+        // never writes over other clips.
+        console.warn("Caption check failed:", err);
+      } finally {
+        setIsCheckingCaptions(false);
+      }
+      if (captions?.hasCaptions) {
+        setPendingSend({ track, templateName, presetSettings, captions });
+        return;
+      }
+    }
+
+    send(track, templateName, presetSettings, null);
+  }
+
+  function send(
+    track: string,
+    templateName: string,
+    presetSettings: Record<string, unknown> | undefined,
+    captionMode: CaptionMode,
+  ) {
     requestClose();
-    onAddToTimeline(selectedOutputTrack, templateName, presetSettings).catch((err) => {
+    onAddToTimeline(track, templateName, presetSettings, captionMode).catch((err) => {
       console.error("Failed to add to timeline:", err);
     });
+  }
+
+  function handleCaptionChoice(mode: Exclude<CaptionMode, null>) {
+    const pending = pendingSend;
+    setPendingSend(null);
+    if (!pending) return;
+    send(pending.track, pending.templateName, pending.presetSettings, mode);
   }
 
   async function handleApplyStyles() {
@@ -282,10 +324,11 @@ export function OutputPanel({
   }
 
   // ── Primary action label ────────────────────────────────────────────────
-  const actionDisabled = isAdding || !hasSubtitles;
+  const actionDisabled =
+    isAdding || isCheckingCaptions || pendingSend !== null || !hasSubtitles;
 
   let actionLabel: React.ReactNode;
-  if (isAdding) {
+  if (isAdding || isCheckingCaptions) {
     actionLabel = (
       <>
         <Loader className="size-4 animate-spin will-change-transform" />
@@ -318,6 +361,54 @@ export function OutputPanel({
 
   return (
     <>
+      {/* Restyling rewrites captions that are already on the user's timeline,
+          so it says exactly what it replaces before doing anything. The texts
+          mirror BatchApplyStyle in autosubs_core.lua: it searches every video
+          track of the current timeline for captions placed from this
+          transcript; CaptionCentre captions get every setting of the selected
+          preset plus speaker colours, other Text+ captions only speaker
+          colours. Text and timing are never touched. */}
+      <AlertDialog open={confirmRestyle} onOpenChange={setConfirmRestyle}>
+        <AlertDialogContent className="max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <RefreshCw className="size-5 text-amber-500" />
+              {t("captions.batchStyle.confirmTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3">
+                <p>
+                  {captionStyle.source === "resolve"
+                    ? t("captions.batchStyle.confirmBodyTemplate", { style: styleLabel })
+                    : t("captions.batchStyle.confirmBodyPreset", { style: styleLabel })}
+                </p>
+                <p>{t("captions.batchStyle.confirmScope")}</p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmRestyle(false);
+                void handleApplyStyles();
+              }}
+            >
+              {t("captions.batchStyle.confirmAction")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {/* Closing or cancelling the dialog drops the pending send: nothing is
+          written unless the user picks Remove or Keep. */}
+      <RemoveCaptionsDialog
+        open={pendingSend !== null}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setPendingSend(null);
+        }}
+        captions={pendingSend?.captions ?? null}
+        onChoose={handleCaptionChoice}
+      />
       <div className="relative flex min-h-0 flex-1 flex-col">
         {children}
         {expanded &&
@@ -337,7 +428,6 @@ export function OutputPanel({
               onFocusHandled={clearFocusSection}
               onBack={handleToggle}
               outputTracks={outputTracks}
-              conflictInfo={conflictInfo}
               speakers={speakers}
               onSpeakerChange={handleSpeakerChange}
               captionStyle={captionStyle}
@@ -396,7 +486,8 @@ export function OutputPanel({
                 disabled={
                   isApplyingStyles || !hasSubtitles || !currentSubtitleDocumentFilename
                 }
-                onClick={handleApplyStyles}
+                title={t("captions.batchStyle.applyAllHint")}
+                onClick={() => setConfirmRestyle(true)}
               >
                 {isApplyingStyles ? (
                   <Loader className="size-4 animate-spin will-change-transform" />

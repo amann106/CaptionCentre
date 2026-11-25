@@ -211,6 +211,11 @@ export function FileDropArea({
 interface TimelineTrackSelectorProps {
   inputTracks: Track[];
   selectedIntegration: Integration;
+  /**
+   * The Resolve bridge answered the last poll. When false the empty state
+   * explains how to connect instead of saying no timeline was found.
+   */
+  isResolveConnected?: boolean;
   onRefreshTracks?: () => void;
   isRefreshingTracks?: boolean;
   className?: string;
@@ -219,6 +224,7 @@ interface TimelineTrackSelectorProps {
 export function TimelineTrackSelector({
   inputTracks,
   selectedIntegration,
+  isResolveConnected = true,
   onRefreshTracks,
   isRefreshingTracks = false,
   className,
@@ -369,9 +375,20 @@ export function TimelineTrackSelector({
         </div>
       ) : (
         <div className="flex h-full items-center justify-center rounded-lg border border-dashed bg-muted/10 px-4 text-center">
-          <p className="text-sm text-muted-foreground">
-            {t("actionBar.tracks.createTrack")}
-          </p>
+          {isResolveConnected ? (
+            <p className="text-sm text-muted-foreground">
+              {t("actionBar.tracks.createTrack")}
+            </p>
+          ) : (
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-foreground">
+                {t("actionBar.tracks.notConnected.title")}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {t("actionBar.tracks.notConnected.howTo")}
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>

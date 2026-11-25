@@ -5,6 +5,7 @@ import { useIntegration, type Integration } from '@/contexts/IntegrationContext'
 import { getActiveCensorWords } from '@/censor/merge';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { downloadDir, basename } from '@tauri-apps/api/path';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
@@ -32,6 +33,24 @@ import {
 } from '@/utils/subtitle-export';
 import { loadFontForLanguage } from '@/lib/font-loader';
 import { preserveSubtitleEdits } from '@/utils/subtitle-edits';
+
+/** Confirms a finished export and offers to show the file in Explorer. */
+function showExportSaved(filePath: string) {
+  const fileName = filePath.split(/[/\\]/).pop() || filePath;
+  toast.success(i18n.t("importExport.exportSaved", { fileName }), {
+    description: filePath,
+    duration: 8000,
+    action: {
+      label: i18n.t("importExport.openFolder"),
+      onClick: () => {
+        revealItemInDir(filePath).catch((error) => {
+          console.error('Failed to open the export folder', error);
+          toast.error(i18n.t("importExport.openFolderFailed"));
+        });
+      },
+    },
+  });
+}
 
 function getTranscriptSourceType(
   audioInputMode: "file" | "timeline",
@@ -366,6 +385,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
         });
         if (outcome === 'written') {
           console.log('JSON transcript file saved successfully to', filePath);
+          showExportSaved(filePath);
         }
         return;
       }
@@ -382,9 +402,14 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
 
       await writeTextFile(filePath, content);
       console.log(`${format} file saved successfully to`, filePath);
+      showExportSaved(filePath);
     } catch (error) {
       console.error(`Failed to save ${format} file`, error);
-      toast.error(i18n.t("importExport.exportFailed"));
+      const reason = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+      toast.error(i18n.t("importExport.exportFailed"), {
+        description: [i18n.t("importExport.exportFailedHint"), reason].filter(Boolean).join(' '),
+        duration: 12000,
+      });
     }
   }
 

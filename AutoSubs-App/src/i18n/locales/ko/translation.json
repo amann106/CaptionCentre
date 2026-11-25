@@ -94,7 +94,11 @@
       },
       "countSelected": "{{count}}개 트랙 선택됨",
       "createTrack": "타임라인을 찾을 수 없습니다",
-      "noneSelected": "선택된 트랙 없음"
+      "noneSelected": "선택된 트랙 없음",
+      "notConnected": {
+        "title": "DaVinci Resolve가 연결되지 않았습니다",
+        "howTo": "DaVinci Resolve에서 Workspace → Scripts → CaptionCentre를 실행하세요."
+      }
     },
     "rows": {
       "format": "서식",
@@ -140,6 +144,10 @@
     "exportAsTxt": "TXT로 내보내기",
     "exportAsJson": "JSON으로 내보내기",
     "exportFailed": "내보낸 파일을 저장하지 못했습니다.",
+    "exportFailedHint": "폴더가 아직 있는지, 그 폴더에 저장할 수 있는지 확인하거나 '문서' 같은 다른 폴더를 선택하세요.",
+    "exportSaved": "{{fileName}} 저장됨",
+    "openFolder": "폴더 열기",
+    "openFolderFailed": "폴더를 열 수 없습니다.",
     "exportFormats": {
       "srt": {
         "description": "YouTube, VLC 같은 앱에서 사용하는 표준 자막 형식입니다. 타임스탬프를 포함합니다.",
@@ -498,7 +506,14 @@
       "caseMatch": "대소문자 일치",
       "replaceAll": "모두 바꾸기",
       "replaceWithPlaceholder": "다음으로 바꾸기...",
-      "wholeWord": "전체 단어"
+      "wholeWord": "전체 단어",
+      "replaceAllCount_one": "{{count}}개 바꾸기",
+      "replaceAllCount_other": "{{count}}개 바꾸기",
+      "replacedCount_one": "{{count}}개를 바꿨습니다",
+      "replacedCount_other": "{{count}}개를 바꿨습니다",
+      "undo": "실행 취소",
+      "replaceUndone": "바꾸기를 취소했습니다",
+      "undoUnavailable": "실행 취소할 수 없습니다: 그 후 자막이 변경되었습니다."
     },
     "searchAria": "자막 검색",
     "searchPlaceholder": "자막 검색...",
@@ -519,6 +534,18 @@
       "toPrevious": "첫 단어 위로 이동 ({{shortcut}})",
       "toNext": "마지막 단어 아래로 이동 ({{shortcut}})"
     }
+  },
+  "resolveScriptInstall": {
+    "title": "CaptionCentre 스크립트를 DaVinci Resolve에 추가하지 못했습니다",
+    "body": "이 스크립트가 없으면 Resolve의 Workspace > Scripts > CaptionCentre가 없거나 오래된 상태로 남아 앱이 타임라인에 연결할 수 없습니다.",
+    "reason": "원인:",
+    "whatToTry": "해 볼 수 있는 방법:",
+    "tryAntivirus": "백신 프로그램이나 Windows 보안(제어된 폴더 액세스)이 CaptionCentre를 차단하고 있지 않은지 확인하세요.",
+    "tryPermissions": "Windows 계정이 이 폴더에 파일을 저장할 수 있는지 확인하세요:",
+    "tryRestart": "CaptionCentre를 닫았다가 다시 열거나 다시 시도를 누르세요.",
+    "retry": "다시 시도",
+    "retrying": "시도 중…",
+    "dismiss": "닫기"
   },
   "theme": {
     "toggle": "테마 전환"
@@ -605,7 +632,13 @@
     "sentAgain": "보냄 · 다시 보내기",
     "title": "출력 설정",
     "batchStyle": {
-      "applyAll": "타임라인 스타일 업데이트",
+      "applyAll": "타임라인 자막에 스타일 다시 적용",
+      "applyAllHint": "선택한 스타일을 이미 타임라인에 있는 자막에 다시 적용합니다",
+      "confirmTitle": "타임라인에 있는 자막에 스타일을 다시 적용할까요?",
+      "confirmBodyPreset": "이 전사본으로 CaptionCentre가 배치한 모든 자막에 '{{style}}' 스타일을 적용합니다. 이 스타일이 관리하는 설정(글꼴, 색상, 크기, 위치 등)을 Resolve에서 직접 바꾼 내용은 모두 대체됩니다. 화자 색상도 다시 적용됩니다.",
+      "confirmBodyTemplate": "선택한 스타일 '{{style}}'은(는) Resolve 템플릿이므로, 이 전사본으로 CaptionCentre가 배치한 자막에는 화자 색상만 다시 적용됩니다. 나머지는 그대로 유지됩니다. 템플릿을 바꾸려면 자막을 타임라인에 다시 보내세요.",
+      "confirmScope": "출력 트랙뿐 아니라 현재 타임라인의 모든 비디오 트랙을 확인합니다. 자막 텍스트와 타이밍은 바뀌지 않습니다.",
+      "confirmAction": "스타일 다시 적용",
       "updating": "스타일 업데이트 중...",
       "success": "자막 클립 {{count}}개 업데이트됨",
       "noMatches": "일치하는 CaptionCentre 클립이 없습니다",
@@ -618,8 +651,13 @@
       "blockedHint": "일부 캡션이 차단되었습니다. 출력 트랙으로 'Add to New Track'을 선택해 보세요.",
       "skippedHint": "타임라인 범위를 벗어난 자막은 건너뛰었습니다."
     },
-    "conflict": {
-      "hasConflicts": "이 트랙에 충돌하는 클립이 있습니다. 자막이 기존 콘텐츠와 겹칠 수 있습니다."
+    "removePrevious": {
+      "title": "이전 자막을 삭제할까요?",
+      "body": "이 타임라인에 이미 자막이 있습니다: {{tracks}}.",
+      "trackCount_one": "{{track}} (자막 {{count}}개)",
+      "trackCount_other": "{{track}} (자막 {{count}}개)",
+      "checkbox": "기존 자막 삭제",
+      "send": "보내기"
     },
     "preset": {
       "new": "새 프리셋",
@@ -670,8 +708,22 @@
     "speakerCount_other": "화자 {{count}}명"
   },
   "errorDialog": {
+    "exportFailed": "오디오 내보내기 실패",
+    "transcriptionFailed": "전사 실패",
+    "technicalDetails": "기술 세부 정보",
+    "hint": {
+      "gpu": "그래픽 카드의 메모리가 부족하거나 오류가 발생했습니다. 더 작은 모델을 선택하거나 설정에서 'GPU 가속'을 끈 다음 다시 시도하세요.",
+      "download": "모델을 다운로드하지 못했습니다. 인터넷 연결을 확인한 다음 다시 시도하세요.",
+      "audioExport": "CaptionCentre가 DaVinci Resolve에서 오디오를 가져오지 못했습니다. Resolve에 타임라인이 열려 있고 CaptionCentre가 연결됨으로 표시되는지 확인한 다음 다시 시도하세요.",
+      "fileRead": "CaptionCentre가 이 파일의 오디오를 읽지 못했습니다. 다른 파일을 사용하거나 MP3, WAV, MP4 같은 일반적인 형식으로 먼저 변환해 보세요.",
+      "unknown": "문제가 발생했습니다. 다시 시도해 보고, 계속 발생하면 'Copy Logs & Report'를 클릭해 자세한 내용을 보내 주세요."
+    },
     "addToTimelineFailed": "자막을 타임라인에 추가할 수 없습니다",
     "clipsBlocked": "출력 트랙에 캡션을 배치할 수 없습니다. 'Add to New Track'을 시도해 보세요.",
-    "reformatFailed": "서식 변경 실패"
+    "reformatFailed": "서식 변경 실패",
+    "resolveNotConnected": {
+      "title": "DaVinci Resolve가 연결되지 않았습니다",
+      "message": "DaVinci Resolve에서 프로젝트와 타임라인을 연 다음 Workspace → Scripts → CaptionCentre를 실행하세요. 또는 소스를 '파일'로 바꾸세요."
+    }
   }
 }

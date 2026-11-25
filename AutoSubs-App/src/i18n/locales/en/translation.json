@@ -76,6 +76,10 @@
     "exportAsTxt": "Export as TXT",
     "exportAsJson": "Export as JSON",
     "exportFailed": "Couldn't save the export file.",
+    "exportFailedHint": "Check the folder still exists and you can save there, or choose another folder such as Documents.",
+    "exportSaved": "Saved {{fileName}}",
+    "openFolder": "Open folder",
+    "openFolderFailed": "Couldn't open the folder.",
     "fileDialog": {
       "subtitleFiles": "Subtitle Files"
     },
@@ -178,7 +182,11 @@
       },
       "countSelected": "{{count}} tracks selected",
       "noneSelected": "No tracks selected",
-      "createTrack": "No timeline found"
+      "createTrack": "No timeline found",
+      "notConnected": {
+        "title": "DaVinci Resolve isn't connected",
+        "howTo": "In DaVinci Resolve, run Workspace → Scripts → CaptionCentre."
+      }
     },
     "fileDrop": {
       "aria": "Drop audio file here or click to select",
@@ -495,7 +503,14 @@
       "caseMatch": "Case match",
       "wholeWord": "Whole word",
       "replaceAll": "Replace all",
-      "replaceWithPlaceholder": "Replace with..."
+      "replaceWithPlaceholder": "Replace with...",
+      "replaceAllCount_one": "Replace {{count}} match",
+      "replaceAllCount_other": "Replace {{count}} matches",
+      "replacedCount_one": "Replaced {{count}} match",
+      "replacedCount_other": "Replaced {{count}} matches",
+      "undo": "Undo",
+      "replaceUndone": "Replacement undone",
+      "undoUnavailable": "Can't undo: these subtitles have changed since."
     },
     "addToTimeline": "Send to Timeline",
     "loading": "Loading subtitles...",
@@ -572,6 +587,18 @@
       }
     }
   },
+  "resolveScriptInstall": {
+    "title": "CaptionCentre could not add its script to DaVinci Resolve",
+    "body": "Without this script, Workspace > Scripts > CaptionCentre may be missing or out of date in Resolve, and the app cannot connect to your timeline.",
+    "reason": "Reason:",
+    "whatToTry": "What to try:",
+    "tryAntivirus": "Check that your antivirus or Windows Security (Controlled folder access) is not blocking CaptionCentre.",
+    "tryPermissions": "Make sure your Windows account is allowed to save files in this folder:",
+    "tryRestart": "Close CaptionCentre and open it again, or press Try again.",
+    "retry": "Try again",
+    "retrying": "Trying…",
+    "dismiss": "Dismiss"
+  },
   "theme": {
     "toggle": "Toggle theme"
   },
@@ -625,7 +652,13 @@
     "sentAgain": "Sent · Send again",
     "title": "Output settings",
     "batchStyle": {
-      "applyAll": "Update timeline styles",
+      "applyAll": "Restyle captions on timeline",
+      "applyAllHint": "Re-apply the selected style to the captions already on the timeline",
+      "confirmTitle": "Restyle the captions already on the timeline?",
+      "confirmBodyPreset": "This applies the style “{{style}}” to every caption CaptionCentre placed from this transcript. Any change you made by hand in Resolve to a setting this style controls (such as font, colour, size or position) will be replaced. Speaker colours are applied again too.",
+      "confirmBodyTemplate": "Your selected style, “{{style}}”, is a Resolve template, so this only re-applies speaker colours to the captions CaptionCentre placed from this transcript. Everything else stays as it is. To switch template, send the subtitles to the timeline again.",
+      "confirmScope": "It checks every video track of the current timeline, not just the output track. Caption text and timing are not changed.",
+      "confirmAction": "Restyle captions",
       "updating": "Updating styles...",
       "success": "Updated {{count}} caption clips",
       "noMatches": "No matching CaptionCentre clips found",
@@ -638,8 +671,13 @@
       "blockedHint": "Some captions were blocked. Try 'Add to New Track' as the output track.",
       "skippedHint": "Some subtitles fall outside the timeline's range and were skipped."
     },
-    "conflict": {
-      "hasConflicts": "This track has conflicting clips. Subtitles may overlap with existing content."
+    "removePrevious": {
+      "title": "Remove the previous captions?",
+      "body": "This timeline already has captions on {{tracks}}.",
+      "trackCount_one": "{{track}} ({{count}} caption)",
+      "trackCount_other": "{{track}} ({{count}} captions)",
+      "checkbox": "Remove existing captions",
+      "send": "Send"
     },
     "preset": {
       "new": "New preset",
@@ -690,8 +728,22 @@
     "speakerCount_other": "{{count}} speakers"
   },
   "errorDialog": {
+    "exportFailed": "Audio export failed",
+    "transcriptionFailed": "Transcription failed",
+    "technicalDetails": "Technical details",
+    "hint": {
+      "gpu": "Your graphics card ran out of memory or hit an error. Choose a smaller model, or turn off “GPU Acceleration” in Settings, then try again.",
+      "download": "A model couldn't be downloaded. Check your internet connection, then try again.",
+      "audioExport": "CaptionCentre couldn't get the audio from DaVinci Resolve. Check Resolve is open with your timeline and CaptionCentre shows as connected, then try again.",
+      "fileRead": "CaptionCentre couldn't read the audio in this file. Try another file, or convert it to a common format such as MP3, WAV or MP4 first.",
+      "unknown": "Something went wrong. Try again, and if it keeps happening, click “Copy Logs & Report” to send us the details."
+    },
     "addToTimelineFailed": "Couldn't add subtitles to timeline",
     "clipsBlocked": "Couldn't place captions on the output track. Try 'Add to New Track'.",
-    "reformatFailed": "Reformat failed"
+    "reformatFailed": "Reformat failed",
+    "resolveNotConnected": {
+      "title": "DaVinci Resolve isn't connected",
+      "message": "Open your project and timeline in DaVinci Resolve, then run Workspace → Scripts → CaptionCentre. Or switch the source to File."
+    }
   }
 }

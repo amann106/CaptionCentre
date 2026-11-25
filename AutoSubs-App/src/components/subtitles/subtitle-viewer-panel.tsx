@@ -33,9 +33,16 @@ import { useOutputPanelStore } from "@/stores/output-panel-store";
 import { useAudioPreview } from "@/contexts/AudioPreviewContext";
 import { useErrorDialog } from "@/contexts/ErrorDialogContext";
 import { describeError } from "@/components/transcription/utils";
-import { ResolveApiError } from "@/api/resolve-api";
+import { ResolveApiError, type CaptionMode } from "@/api/resolve-api";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { type SubtitleDocumentListItem } from "@/utils/file-utils";
+import {
+  buildFindRegExp,
+  countReplacements,
+  replaceAllInSubtitles,
+  undoReplaceAll,
+} from "@/utils/replace-all";
 
 interface SubtitleViewerPanelProps {
   isOpen?: boolean;
@@ -73,9 +80,11 @@ function SearchActionButton({
 
 interface SearchSectionProps {
   headerClassName: string;
-  t: (key: string) => string;
+  t: (key: string, options?: Record<string, unknown>) => string;
   searchQuery: string;
   replaceValue: string;
+  /** Occurrences Replace all would change, shown on the button before it is pressed. */
+  replaceCount: number;
   searchCaseSensitive: boolean;
   searchWholeWord: boolean;
   showReplace: boolean;
@@ -100,6 +109,7 @@ function SearchSection({
   searchWholeWord,
   showReplace,
   canReplace,
+  replaceCount,
   searchInputRef,
   onSearchQueryChange,
   onReplaceValueChange,
@@ -235,7 +245,9 @@ function SearchSection({
         onClick={onReplaceAll}
         className="rounded-none px-4 bg-[#0a0a0b] hover:bg-[#0a0a0b]/90 text-white border-l border-slate-200 dark:border-slate-800"
       >
-        {t("subtitles.search.replaceAll")}
+        {canReplace
+          ? t("subtitles.search.replaceAllCount", { count: replaceCount })
+          : t("subtitles.search.replaceAll")}
       </Button>
     </div>
   );
@@ -429,30 +441,59 @@ export function SubtitleViewerPanel({
 
   
 
-  const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-  const buildFindRegExp = React.useCallback(() => {
-    const q = (searchQuery ?? "").trim();
-    if (!q) return null;
-    const escaped = escapeRegExp(q);
-    const pattern = searchWholeWord ? `\\b${escaped}\\b` : escaped;
-    const flags = searchCaseSensitive ? "g" : "gi";
-    return new RegExp(pattern, flags);
-  }, [searchCaseSensitive, searchQuery, searchWholeWord]);
+  const replaceRegExp = React.useMemo(
+    () =>
+      buildFindRegExp(searchQuery, {
+        caseSensitive: searchCaseSensitive,
+        wholeWord: searchWholeWord,
+      }),
+    [searchCaseSensitive, searchQuery, searchWholeWord],
+  );
+  const replaceCount = React.useMemo(
+    () => (showReplace ? countReplacements(subtitles, replaceRegExp) : 0),
+    [replaceRegExp, showReplace, subtitles],
+  );
+  const canReplace = replaceCount > 0;
 
-  const canReplace = Boolean(searchQuery.trim());
+  // Undo reads these when the toast's button is pressed, which can be after
+  // further edits or after another transcript has been opened.
+  const liveSubtitlesRef = React.useRef(subtitles);
+  liveSubtitlesRef.current = subtitles;
+  const liveFilenameRef = React.useRef(currentSubtitleDocumentFilename);
+  liveFilenameRef.current = currentSubtitleDocumentFilename;
   const isIntegrationConnected = Boolean(timelineInfo?.timelineId);
   const shellClassName = "flex h-full min-h-0 flex-col overflow-hidden";
   const headerClassName = "shrink-0 p-3 pt-0 pb-1";
 
   const handleReplaceAll = () => {
-    const re = buildFindRegExp();
-    if (!re) return;
-    const next = subtitles.map((s) => ({
-      ...s,
-      text: (s.text ?? "").replace(re, replaceValue),
-    }));
+    const before = subtitles;
+    const { next, count } = replaceAllInSubtitles(before, replaceRegExp, replaceValue);
+    if (count === 0) return;
+    const filename = currentSubtitleDocumentFilename;
     updateSubtitles(next);
+
+    toast.success(t("subtitles.search.replacedCount", { count }), {
+      duration: 10000,
+      action: {
+        label: t("subtitles.search.undo"),
+        onClick: () => {
+          // Another transcript is open now: undoing would write this one's
+          // text into it.
+          if (liveFilenameRef.current !== filename) {
+            toast.warning(t("subtitles.search.undoUnavailable"));
+            return;
+          }
+          const restored = undoReplaceAll(liveSubtitlesRef.current, before, next);
+          if (!restored) {
+            toast.warning(t("subtitles.search.undoUnavailable"));
+            return;
+          }
+          if (restored !== liveSubtitlesRef.current) updateSubtitles(restored);
+          toast.success(t("subtitles.search.replaceUndone"));
+        },
+      },
+    });
   };
 
   const handleApplyReformat = async () => {
@@ -475,6 +516,7 @@ export function SubtitleViewerPanel({
     selectedOutputTrack: string,
     selectedTemplate: string,
     presetSettings?: Record<string, unknown>,
+    captionMode: CaptionMode = null,
   ) => {
     try {
       if (!currentSubtitleDocumentFilename) {
@@ -492,6 +534,7 @@ export function SubtitleViewerPanel({
         selectedTemplate,
         selectedOutputTrack,
         presetSettings,
+        captionMode,
       );
       setJustSent(true);
     } catch (error) {
@@ -614,6 +657,7 @@ export function SubtitleViewerPanel({
             searchWholeWord={searchWholeWord}
             showReplace={showReplace}
             canReplace={canReplace}
+            replaceCount={replaceCount}
             searchInputRef={searchInputRef}
             onSearchQueryChange={setSearchQuery}
             onReplaceValueChange={setReplaceValue}

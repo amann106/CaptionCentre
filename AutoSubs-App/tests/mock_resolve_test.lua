@@ -13,7 +13,7 @@ local MODULES = (arg and arg[0] and arg[0]:match("(.*/)") or "./") .. "../src-ta
 loadstring = load -- Lua 5.3 compat for caption_style.write
 
 -- Versioned media pool name of the bundled caption template.
-local TEMPLATE_CLIP = "CaptionCentre Caption cc-2026-11-24"
+local TEMPLATE_CLIP = "CaptionCentre Caption " .. dofile(MODULES .. "/caption_template_version.lua")
 -- Media pool bin the template lives in.
 local TEMPLATE_BIN = "CaptionCentre"
 
@@ -40,6 +40,20 @@ local function make_comp()
     function comp:GetPrefs(k)
         if k == "Comp.FrameFormat.Rate" then return "24" end
     end
+    -- A caption title has no MediaIn; a footage clip with Fusion work does.
+    function comp:GetToolList(_, regId)
+        if regId == "MediaIn" then return self.mediaIn and { self.mediaIn } or {} end
+        return {}
+    end
+    return comp
+end
+
+-- A footage clip that has a Fusion comp with a Text+ in it (the user's own
+-- title work over video): it still has a MediaIn, so it is not a caption.
+local function make_footage_fusion_comp()
+    local comp = make_comp()
+    comp.tools.CaptionCentre = nil
+    comp.mediaIn = make_tool()
     return comp
 end
 
@@ -325,7 +339,7 @@ local function run(name, opts)
     if opts.occupants then
         for _, occ in ipairs(opts.occupants) do
             local track = tl.tracks[occ.track]
-            local item = make_item(occ[1], occ[2], nil)
+            local item = make_item(occ[1], occ[2], occ.comp)
             track.items[#track.items + 1] = { handle = item }
         end
     end
@@ -364,16 +378,17 @@ do
     check(#track_items(tl, 2) == 3, "all 3 captions landed on V2", fmt_items(track_items(tl, 2)))
 end
 
--- S3: partial conflict — only the middle caption is blocked.
+-- S3: a clip in the middle of the caption range (not a caption) -> every
+-- caption goes to a new top track; nothing is written around the clip.
 do
-    local r = run("partial block", {
+    local r = run("other clip in range -> new track", {
         subs = { { 0, 1 }, { 2, 3 }, { 4, 5 } },
         occupants = { { track = 1, 2 * 24 - 2, 2 * 24 + 24 } }, -- covers caption 2
     })
     check(r and r.ok == true, "ok", tostring(r and r.error))
-    check(#track_items(tl, 1) == 3, "V1 has occupant + 2 captions", fmt_items(track_items(tl, 1)))
-    check(#tl.tracks == 2, "fresh track for the blocked clip")
-    check(#track_items(tl, 2) == 1, "1 caption recovered on V2", fmt_items(track_items(tl, 2)))
+    check(#track_items(tl, 1) == 1, "V1 keeps only the occupant", fmt_items(track_items(tl, 1)))
+    check(#tl.tracks == 2 and #track_items(tl, 2) == 3, "all 3 captions on new V2",
+        "tracks=" .. #tl.tracks)
 end
 
 -- S4: everything blocked and AddTrack fails -> honest error message.
@@ -444,6 +459,152 @@ do
     for ti = 1, #tl.tracks do placed = placed + #track_items(tl, ti) end
     check(placed - 1 == 2, "both captions landed (one on a spill track)",
         "placed=" .. placed)
+end
+
+-- P1-P6: "Remove the previous captions?" (FindTimelineCaptions, then
+-- AddSubtitles with captionMode "remove" / "keep").
+local function has_item(idx, s, e)
+    for _, p in ipairs(track_items(tl, idx)) do
+        if p[1] == s and p[2] == e then return true end
+    end
+    return false
+end
+
+-- Builds a timeline: V1 = the user's video (0-60 s), plus `extra` occupants.
+local function scene(trackCount, extra)
+    tl = make_timeline { trackCount = trackCount }
+    mp = make_media_pool(tl, {})
+    wire_project(tl, mp)
+    local occ = { { track = 1, 0, 24 * 60 } }
+    for _, o in ipairs(extra or {}) do occ[#occ + 1] = o end
+    for _, o in ipairs(occ) do
+        local track = tl.tracks[o.track]
+        track.items[#track.items + 1] = { handle = make_item(o[1], o[2], o.comp) }
+    end
+end
+
+local function old_captions(track)
+    return {
+        { track = track, 0, 24, comp = make_comp() },
+        { track = track, 48, 72, comp = make_comp() },
+        { track = track, 96, 120, comp = make_comp() },
+    }
+end
+
+-- P1: only the user's video (and a footage clip with a Fusion Text+ on it)
+-- -> no captions, so the app sends without asking.
+do
+    print("\n=== FindTimelineCaptions: none ===")
+    scene(2, { { track = 2, 0, 48, comp = make_footage_fusion_comp() } })
+    local info = FindTimelineCaptions()
+    check(info.hasCaptions == false and info.total == 0 and #info.tracks == 0, "no captions found",
+        tostring(info.total))
+end
+
+-- P2: captions on V2 are found with their count and track name.
+do
+    print("\n=== FindTimelineCaptions: V2 ===")
+    scene(2, old_captions(2))
+    local info = FindTimelineCaptions()
+    check(info.hasCaptions == true and info.total == 3, "3 captions found", tostring(info.total))
+    check(#info.tracks == 1 and info.tracks[1].index == 2 and info.tracks[1].count == 3
+        and info.tracks[1].name == "Video 2", "listed on Video 2",
+        info.tracks[1] and (tostring(info.tracks[1].index) .. "/" .. tostring(info.tracks[1].name)))
+end
+
+-- P3: "Remove and send" with V2 selected. V2 held only captions, so it is
+-- deleted; V3 (now V2) keeps its other clip (outside the caption range) and,
+-- as the lowest free track, takes the new captions. The video is untouched.
+do
+    print("\n=== remove: captions deleted, empty track removed ===")
+    local extra = old_captions(2)
+    extra[#extra + 1] = { track = 3, 24 * 30, 24 * 31, comp = make_comp() } -- caption on V3
+    extra[#extra + 1] = { track = 3, 24 * 40, 24 * 50 }                     -- other clip on V3
+    scene(3, extra)
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "2", { captionMode = "remove" }))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    check(r and r.captionsRemoved == 4, "4 caption clips removed", tostring(r and r.captionsRemoved))
+    check(#tl.tracks == 2, "emptied V2 deleted, V3 kept (has another clip)", "tracks=" .. #tl.tracks)
+    check(#track_items(tl, 1) == 1 and has_item(1, 0, 24 * 60), "video on V1 untouched",
+        fmt_items(track_items(tl, 1)))
+    check(has_item(2, 24 * 40, 24 * 50) and #track_items(tl, 2) == 3,
+        "other clip kept, 2 new captions beside it", fmt_items(track_items(tl, 2)))
+end
+
+-- P4: "Remove and send" with V1 (the video) selected: old captions go and
+-- the emptied V2 is deleted; V1 holds the video, no track is free, so the
+-- new ones land on a new top track (V2 again).
+do
+    print("\n=== remove: selected track has video ===")
+    scene(2, old_captions(2))
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1", { captionMode = "remove" }))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    check(#tl.tracks == 2, "V2 deleted, one new track", "tracks=" .. #tl.tracks)
+    check(#track_items(tl, 1) == 1 and has_item(1, 0, 24 * 60), "video on V1 untouched")
+    check(#track_items(tl, 2) == 2 and r.captionsRemoved == 3, "3 old removed, only the 2 new on V2",
+        fmt_items(track_items(tl, 2)))
+end
+
+-- P5: "Keep them and send": the old captions stay, V1 and V2 are busy and
+-- there is no V3, so the new ones go on a new top track even though V2 was
+-- selected.
+do
+    print("\n=== keep: new top track ===")
+    scene(2, old_captions(2))
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "2", { captionMode = "keep" }))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    check(#tl.tracks == 3 and #track_items(tl, 3) == 2, "new captions on new V3", "tracks=" .. #tl.tracks)
+    check(#track_items(tl, 2) == 3 and has_item(2, 48, 72), "old captions on V2 untouched",
+        fmt_items(track_items(tl, 2)))
+    check(#track_items(tl, 1) == 1, "video on V1 untouched")
+end
+
+-- P6: no captions, empty V2 selected -> captions go straight onto V2.
+do
+    print("\n=== no captions: selected free track ===")
+    scene(2)
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "2"))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    check(#tl.tracks == 2 and #track_items(tl, 2) == 2, "both on V2, no new track", "tracks=" .. #tl.tracks)
+end
+
+-- P7: "Remove and send", V1 (video) selected, and DeleteTrack reports success
+-- but does nothing (as seen in Resolve 21.2): the emptied V2 is left behind
+-- and is reused for the new captions; no new track.
+do
+    print("\n=== remove: DeleteTrack does nothing, emptied V2 reused ===")
+    scene(2, old_captions(2))
+    function tl:DeleteTrack() return true end
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1", { captionMode = "remove" }))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    check(r and r.captionsRemoved == 3, "3 old captions removed", tostring(r and r.captionsRemoved))
+    check(#tl.tracks == 2, "no new track added", "tracks=" .. #tl.tracks)
+    check(#track_items(tl, 2) == 2 and not has_item(2, 96, 120), "only the 2 new captions on V2",
+        fmt_items(track_items(tl, 2)))
+    check(#track_items(tl, 1) == 1 and has_item(1, 0, 24 * 60), "video on V1 untouched")
+end
+
+-- P8: "Keep them and send" with an empty V3 already there: V1 (video) and V2
+-- (old captions) are busy, so the new captions go on the existing V3.
+do
+    print("\n=== keep: existing empty V3 reused ===")
+    scene(3, old_captions(2))
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1", { captionMode = "keep" }))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    check(#tl.tracks == 3 and #track_items(tl, 3) == 2, "new captions on existing V3, no new track",
+        "tracks=" .. #tl.tracks)
+    check(#track_items(tl, 2) == 3, "old captions on V2 untouched", fmt_items(track_items(tl, 2)))
+end
+
+-- P9: no captions, empty leftover V2 and V3, V1 (video) selected -> the
+-- lowest free track, V2; no new track.
+do
+    print("\n=== no captions: video track selected, leftover empty V2/V3 ===")
+    scene(3)
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1"))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    check(#tl.tracks == 3 and #track_items(tl, 2) == 2 and #track_items(tl, 3) == 0,
+        "both on V2, V3 still empty, no new track", "tracks=" .. #tl.tracks)
 end
 
 -- ---------------------------------------------------------------------------
@@ -593,9 +754,15 @@ end
 -- opts.timeline: make_timeline options; opts.clips: { {start, endExclusive} }
 -- audio clips on A1 (default: one clip over the first minute);
 -- opts.range: "entire" (default) or "inout"; opts.markInOut: GetMarkInOut().
+-- Each export scenario runs in its own project and timeline (GetUniqueId), so
+-- an export a previous scenario left running is never restored into this one.
+local exportRunCount = 0
 local function run_export(name, r, opts)
     opts = opts or {}
+    exportRunCount = exportRunCount + 1
+    local runId = exportRunCount
     tl = make_timeline(opts.timeline or { trackCount = 1 })
+    tl.GetUniqueId = function() return "export-tl-" .. runId end
     -- an audio clip covering the range so get_clip_boundaries finds content
     local clips = opts.clips or { { 0, 24 * 60 } }
     for i, c in ipairs(clips) do
@@ -604,11 +771,13 @@ local function run_export(name, r, opts)
     tl.markInOut = opts.markInOut
     mp = make_media_pool(tl, {})
     wire_project(tl, mp)
+    project.GetUniqueId = function() return "export-proj-" .. runId end
+    if opts.setup then opts.setup(tl) end
     print("\n=== " .. name .. " ===")
     return ExportAudio({
         func = "ExportAudio",
         outputDir = "/tmp/luatest/out",
-        inputTracks = { 1 },
+        inputTracks = opts.inputTracks or { 1 },
         exportRange = opts.range or "entire",
     }), r
 end
@@ -904,6 +1073,224 @@ do
         tostring(prog and prog.progress))
     r:finish_job(res.pid)
     GetExportProgress()
+end
+
+-- ---------------------------------------------------------------------------
+-- Restoring the user's project after an audio export: tracks, In/Out marks,
+-- page and render settings, on every way an export ends, only ever in the
+-- project and timeline the export changed.
+-- ---------------------------------------------------------------------------
+
+local function find_upvalue(fn, name)
+    local i = 1
+    while true do
+        local n, v = debug.getupvalue(fn, i)
+        if not n then return nil end
+        if n == name then return v end
+        i = i + 1
+    end
+end
+local export_watchdog = assert(find_upvalue(StartServer, "export_watchdog"), "export_watchdog upvalue")
+local abandon_export = assert(find_upvalue(StartServer, "abandon_export"), "abandon_export upvalue")
+
+-- Records page switches and timeline mark / track calls. `tl_` gets 3 audio
+-- tracks: A1 and A2 enabled, A3 disabled by the user; marks audio 10..100,
+-- no video marks. The export picks A1 only.
+local function wire_restore_watch()
+    local w = { pages = {}, page = "cut", markCalls = {}, trackSets = 0 }
+    resolve.GetCurrentPage = function() return w.page end
+    resolve.OpenPage = function(_, p) w.pages[#w.pages + 1] = p; w.page = p; return true end
+    w.setup = function(tl_)
+        tl_.tracks[3].enabled = false
+        tl_.markInOut = { audio = { ["in"] = 10, out = 100 } }
+        local origSet = tl_.SetTrackEnable
+        tl_.SetTrackEnable = function(self, kind, idx, en)
+            w.trackSets = w.trackSets + 1
+            return origSet(self, kind, idx, en)
+        end
+        tl_.SetMarkInOut = function(_, i, o, t)
+            w.markCalls[#w.markCalls + 1] = "set " .. t .. " " .. i .. "-" .. o
+            return true
+        end
+        tl_.ClearMarkInOut = function(_, t)
+            w.markCalls[#w.markCalls + 1] = "clear " .. t
+            return true
+        end
+    end
+    return w
+end
+
+local function unwire_restore_watch()
+    resolve.GetCurrentPage = nil
+    resolve.OpenPage = function() end
+    project.GetTimelineCount = nil
+    project.GetTimelineByIndex = nil
+end
+
+local function tracks_enabled(tl_)
+    local out = {}
+    for i = 1, #tl_.tracks do out[i] = tl_:GetIsTrackEnabled("audio", i) and "on" or "off" end
+    return table.concat(out, ",")
+end
+
+local function check_restored(w, tl_, r, label)
+    check(tracks_enabled(tl_) == "on,on,off", label .. ": audio tracks back as the user had them",
+        tracks_enabled(tl_))
+    check(has_value(w.markCalls, "set audio 10-100") and has_value(w.markCalls, "clear video"),
+        label .. ": In/Out marks restored", table.concat(w.markCalls, "; "))
+    check(w.pages[#w.pages] == "cut", label .. ": back on the user's page", table.concat(w.pages, ","))
+    check(has_value(r.loadedPresets, r.savedPresets[1] or "?"), label .. ": render settings restored")
+    check(has_value(r.deletedPresets, r.savedPresets[1] or "?"), label .. ": backup preset deleted")
+end
+
+-- R1: the export finishes while nobody polls (app closed): the bridge
+-- watchdog restores everything, the late poll still gets the result, and a
+-- second restore changes nothing.
+do
+    local r = wire_render()
+    local w = wire_restore_watch()
+    local res = run_export("finished export restored by the watchdog", r, {
+        timeline = { trackCount = 3 }, setup = w.setup,
+    })
+    check(res and res.started == true, "export started", tostring(res and res.error))
+    check(tracks_enabled(tl) == "on,off,off", "unpicked tracks muted during the export", tracks_enabled(tl))
+    check(w.page == "deliver", "on the Deliver page during the export", w.page)
+    export_watchdog()
+    check(#w.markCalls == 0 and tracks_enabled(tl) == "on,off,off", "nothing restored while rendering")
+    r:finish_job(res.pid)
+    export_watchdog()
+    check(has_value(r.deletedJobs, res.pid), "render job deleted without a poll")
+    check_restored(w, tl, r, "watchdog")
+    local calls, sets, pages = #w.markCalls, w.trackSets, #w.pages
+    local prog = GetExportProgress()
+    check(prog and prog.completed == true and prog.audioInfo ~= nil, "late poll still reports completion",
+        tostring(prog and prog.message))
+    export_watchdog()
+    CancelExport()
+    check(#w.markCalls == calls and w.trackSets == sets and #w.pages == pages, "restore is idempotent")
+    unwire_restore_watch()
+end
+
+-- R2: a render that fails is restored as soon as the poll sees it.
+do
+    local r = wire_render()
+    local w = wire_restore_watch()
+    local res = run_export("failed export restores the project", r, {
+        timeline = { trackCount = 3 }, setup = w.setup,
+    })
+    r:finish_job(res.pid, "disk full")
+    local prog = GetExportProgress()
+    check(prog and prog.error == true, "failure reported", tostring(prog and prog.message))
+    check_restored(w, tl, r, "failed render")
+    unwire_restore_watch()
+end
+
+-- R3: cancel (also what the app sends when it closes) restores at once.
+do
+    local r = wire_render()
+    local w = wire_restore_watch()
+    local res = run_export("cancel restores the project", r, {
+        timeline = { trackCount = 3 }, setup = w.setup,
+    })
+    local cancel = CancelExport()
+    check(cancel and cancel.success == true, "cancel succeeded", tostring(cancel and cancel.message))
+    check(not r.rendering, "render stopped")
+    check_restored(w, tl, r, "cancel")
+    local prog = GetExportProgress()
+    check(prog and prog.cancelled == true, "poll after cancel reports cancelled", tostring(prog and prog.message))
+    unwire_restore_watch()
+end
+
+-- R4: start failure restores marks and tracks too, not only render settings.
+do
+    local r = wire_render({ failStarts = 2 })
+    local w = wire_restore_watch()
+    local res = run_export("start failure restores the project", r, {
+        timeline = { trackCount = 3 }, setup = w.setup,
+    })
+    check(res and res.error == true, "error returned", tostring(res and res.started))
+    check_restored(w, tl, r, "start failure")
+    unwire_restore_watch()
+end
+
+-- R5: the bridge stops (Exit / takeover / reload) mid export: the render is
+-- stopped and the project restored.
+do
+    local r = wire_render()
+    local w = wire_restore_watch()
+    local res = run_export("bridge stop restores the project", r, {
+        timeline = { trackCount = 3 }, setup = w.setup,
+    })
+    check(res and res.started == true, "export started", tostring(res and res.error))
+    abandon_export()
+    check(not r.rendering, "render stopped when the bridge stops")
+    check_restored(w, tl, r, "bridge stop")
+    unwire_restore_watch()
+end
+
+-- R6: the user opens another project mid export. Nothing is touched while
+-- it is open (its handles would be the wrong project's); the restore happens
+-- once the original project is current again.
+do
+    local r = wire_render()
+    local w = wire_restore_watch()
+    local res = run_export("other project open: restore waits", r, {
+        timeline = { trackCount = 3 }, setup = w.setup,
+    })
+    local ownId = project:GetUniqueId()
+    local otherCalls = 0
+    local saved = {
+        IsRenderingInProgress = project.IsRenderingInProgress,
+        DeleteRenderJob = project.DeleteRenderJob,
+        LoadRenderPreset = project.LoadRenderPreset,
+    }
+    local current = "other"
+    project.GetUniqueId = function() return current == "other" and "someone-else" or ownId end
+    for k, fn in pairs(saved) do
+        project[k] = function(...)
+            if current == "other" then otherCalls = otherCalls + 1 end
+            return fn(...)
+        end
+    end
+    r:finish_job(res.pid)
+    local sets = w.trackSets
+    export_watchdog()
+    local prog = GetExportProgress()
+    check(prog and prog.error == true, "poll reports the project switch", tostring(prog and prog.message))
+    CancelExport()
+    export_watchdog()
+    check(otherCalls == 0, "no render calls while another project is open", "calls=" .. otherCalls)
+    check(w.trackSets == sets and #w.markCalls == 0, "no track or mark changes in the other project")
+    current = "own"
+    export_watchdog()
+    check_restored(w, tl, r, "project reopened")
+    for k, fn in pairs(saved) do project[k] = fn end
+    unwire_restore_watch()
+end
+
+-- R7: the user switched to another timeline of the same project: the restore
+-- goes to the export's own timeline, the current one is left alone.
+do
+    local r = wire_render()
+    local w = wire_restore_watch()
+    local res = run_export("other timeline current: restore goes to the export's timeline", r, {
+        timeline = { trackCount = 3 }, setup = w.setup,
+    })
+    local exportTl = tl
+    local otherTl = make_timeline({ trackCount = 3 })
+    otherTl.GetUniqueId = function() return "someone-elses-timeline" end
+    otherTl.tracks[1].enabled = false
+    otherTl.SetMarkInOut = function() w.markCalls[#w.markCalls + 1] = "WRONG timeline"; return true end
+    otherTl.ClearMarkInOut = otherTl.SetMarkInOut
+    project.GetCurrentTimeline = function() return otherTl end
+    project.GetTimelineCount = function() return 2 end
+    project.GetTimelineByIndex = function(_, i) return i == 1 and otherTl or exportTl end
+    r:finish_job(res.pid)
+    export_watchdog()
+    check_restored(w, exportTl, r, "other timeline")
+    check(not has_value(w.markCalls, "WRONG timeline"), "current timeline's marks untouched")
+    check(tracks_enabled(otherTl) == "off,on,on", "current timeline's tracks untouched", tracks_enabled(otherTl))
+    unwire_restore_watch()
 end
 
 -- ---------------------------------------------------------------------------

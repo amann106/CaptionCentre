@@ -1,13 +1,13 @@
 # Caption styles
 
-AutoSubs can put two different kinds of caption on a Resolve timeline, and most
+CaptionCentre can put two different kinds of caption on a Resolve timeline, and most
 of the integration's complexity comes from supporting both.
 
 | | CaptionCentre Caption (bundled Fusion macro) | Resolve Text+ / Fusion title |
 |---|---|---|
 | Word by word highlight | Yes | No |
 | In and out animation | Yes | No |
-| Where the look is edited | Fusion, saved back as an AutoSubs preset | Resolve, as part of the template |
+| Where the look is edited | Fusion, saved back as a CaptionCentre preset | Resolve, as part of the template |
 | Per speaker colour | Yes, merged into the preset | Yes, on the Text+ style slots |
 | `BatchApplyStyle` restyles existing clips | Whole style | Speaker colour only |
 | Comes from | `caption-bin.drb`, imported on demand | The project's own media pool |
@@ -15,7 +15,7 @@ of the integration's complexity comes from supporting both.
 ## One place owns the difference
 
 Everything that differs between the two lives in
-[`modules/caption_style.lua`](../AutoSubs-App/src-tauri/resources/modules/caption_style.lua):
+[`modules/caption_style.lua`](../../AutoSubs-App/src-tauri/resources/modules/caption_style.lua):
 which kind a comp holds, how text and word timings go in, how preset values are
 read and written, and how a speaker's colour is applied. Placing subtitles
 (`AddSubtitles`), restyling existing clips (`BatchApplyStyle`) and rendering a
@@ -23,15 +23,15 @@ thumbnail (`GeneratePreview`) each call into it rather than carrying their own
 copy of the branch, which is how the three had previously drifted apart.
 
 On the app side the matching pieces are
-[`src/lib/caption-style.ts`](../AutoSubs-App/src/lib/caption-style.ts) (which
+[`src/lib/caption-style.ts`](../../AutoSubs-App/src/lib/caption-style.ts) (which
 style is selected, and what to send for it) and
-[`src/components/captions/`](../AutoSubs-App/src/components/captions) (the
+[`src/components/captions/`](../../AutoSubs-App/src/components/captions) (the
 picker, the gallery and the Fusion editing round trip).
 
 ## Presets
 
 A preset is a flat map of the macro's `InputKeys` values plus a name, stored by
-the app in `autosubs-presets.json`. The app never interprets those values: it
+the app in `captioncentre-presets.json`. The app never interprets those values: it
 reads them from the macro and writes them back through the macro's own
 `GetInputValues` / `SetInputValues` helpers.
 
@@ -44,7 +44,7 @@ the whole compatibility story, and it is why there is no preset versioning.
 ## Editing a style
 
 Editing happens in Fusion, where the macro's inspector lives and the animation
-actually plays. AutoSubs holds one caption clip open on a temporary track for
+actually plays. CaptionCentre holds one caption clip open on a temporary track for
 the whole session and keeps only the library concerns (name, description,
 thumbnail). Three endpoints, one per user action:
 

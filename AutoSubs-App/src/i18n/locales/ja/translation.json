@@ -94,7 +94,11 @@
       },
       "countSelected": "{{count}} トラック選択済み",
       "createTrack": "タイムラインが見つかりません",
-      "noneSelected": "トラックが選択されていません"
+      "noneSelected": "トラックが選択されていません",
+      "notConnected": {
+        "title": "DaVinci Resolve に接続されていません",
+        "howTo": "DaVinci Resolve で Workspace → Scripts → CaptionCentre を実行してください。"
+      }
     },
     "rows": {
       "format": "書式",
@@ -140,6 +144,10 @@
     "exportAsTxt": "TXT としてエクスポート",
     "exportAsJson": "JSON としてエクスポート",
     "exportFailed": "書き出しファイルを保存できませんでした。",
+    "exportFailedHint": "フォルダーがまだ存在し、そこに保存できるか確認するか、「ドキュメント」など別のフォルダーを選んでください。",
+    "exportSaved": "{{fileName}} を保存しました",
+    "openFolder": "フォルダーを開く",
+    "openFolderFailed": "フォルダーを開けませんでした。",
     "importFile": "ファイルをインポート",
     "importTab": "インポート",
     "exportTab": "エクスポート",
@@ -499,7 +507,14 @@
       "caseMatch": "大文字/小文字を区別",
       "wholeWord": "完全一致",
       "replaceAll": "すべて置換",
-      "replaceWithPlaceholder": "次に置換..."
+      "replaceWithPlaceholder": "次に置換...",
+      "replaceAllCount_one": "{{count}} 件を置換",
+      "replaceAllCount_other": "{{count}} 件を置換",
+      "replacedCount_one": "{{count}} 件を置換しました",
+      "replacedCount_other": "{{count}} 件を置換しました",
+      "undo": "元に戻す",
+      "replaceUndone": "置換を元に戻しました",
+      "undoUnavailable": "元に戻せません：その後、字幕が変更されています。"
     },
     "searchAria": "字幕を検索",
     "searchPlaceholder": "字幕を検索...",
@@ -519,6 +534,18 @@
       "toPrevious": "最初の単語を上へ ({{shortcut}})",
       "toNext": "最後の単語を下へ ({{shortcut}})"
     }
+  },
+  "resolveScriptInstall": {
+    "title": "CaptionCentre のスクリプトを DaVinci Resolve に追加できませんでした",
+    "body": "このスクリプトがないと、Resolve の Workspace > Scripts > CaptionCentre が表示されないか古いままになり、アプリがタイムラインに接続できません。",
+    "reason": "原因:",
+    "whatToTry": "試すこと:",
+    "tryAntivirus": "ウイルス対策ソフトや Windows セキュリティ (コントロールされたフォルダー アクセス) が CaptionCentre をブロックしていないか確認してください。",
+    "tryPermissions": "お使いの Windows アカウントがこのフォルダーにファイルを保存できることを確認してください:",
+    "tryRestart": "CaptionCentre を閉じてもう一度開くか、「再試行」を押してください。",
+    "retry": "再試行",
+    "retrying": "再試行中…",
+    "dismiss": "閉じる"
   },
   "theme": {
     "toggle": "テーマを切り替え"
@@ -605,7 +632,13 @@
     "sentAgain": "送信済み · もう一度送信",
     "title": "出力設定",
     "batchStyle": {
-      "applyAll": "タイムラインのスタイルを更新",
+      "applyAll": "タイムライン上の字幕にスタイルを再適用",
+      "applyAllHint": "選択中のスタイルを、すでにタイムライン上にある字幕に再適用します",
+      "confirmTitle": "タイムライン上の字幕にスタイルを再適用しますか？",
+      "confirmBodyPreset": "この文字起こしから CaptionCentre が配置したすべての字幕に、スタイル「{{style}}」を適用します。このスタイルが管理する設定（フォント、色、サイズ、位置など）を Resolve で手動で変更していた場合、その変更は置き換えられます。話者の色も再適用されます。",
+      "confirmBodyTemplate": "選択中のスタイル「{{style}}」は Resolve のテンプレートなので、この文字起こしから CaptionCentre が配置した字幕には話者の色だけが再適用されます。それ以外は変更されません。テンプレートを切り替えるには、字幕をもう一度タイムラインに送ってください。",
+      "confirmScope": "出力トラックだけでなく、現在のタイムラインのすべてのビデオトラックが対象です。字幕のテキストとタイミングは変更されません。",
+      "confirmAction": "スタイルを再適用",
       "updating": "スタイルを更新中...",
       "success": "字幕クリップ{{count}}件を更新しました",
       "noMatches": "一致するCaptionCentreクリップがありません",
@@ -618,8 +651,13 @@
       "blockedHint": "一部のキャプションがブロックされました。出力トラックに「Add to New Track」を選択してください。",
       "skippedHint": "タイムラインの範囲外の字幕はスキップされました。"
     },
-    "conflict": {
-      "hasConflicts": "このトラックには競合するクリップがあります。字幕が既存のコンテンツと重複する可能性があります。"
+    "removePrevious": {
+      "title": "以前の字幕を削除しますか？",
+      "body": "このタイムラインには既に字幕があります: {{tracks}}。",
+      "trackCount_one": "{{track}}（{{count}} 件）",
+      "trackCount_other": "{{track}}（{{count}} 件）",
+      "checkbox": "既存の字幕を削除",
+      "send": "送信"
     },
     "preset": {
       "new": "新規プリセット",
@@ -670,8 +708,22 @@
     "speakerCount_other": "話者 {{count}} 人"
   },
   "errorDialog": {
+    "exportFailed": "音声の書き出しに失敗しました",
+    "transcriptionFailed": "文字起こしに失敗しました",
+    "technicalDetails": "技術的な詳細",
+    "hint": {
+      "gpu": "グラフィックカードのメモリが不足したか、エラーが発生しました。より小さいモデルを選ぶか、設定で「GPU アクセラレーション」をオフにしてから、もう一度お試しください。",
+      "download": "モデルをダウンロードできませんでした。インターネット接続を確認してから、もう一度お試しください。",
+      "audioExport": "CaptionCentre は DaVinci Resolve から音声を取得できませんでした。Resolve でタイムラインが開いていて、CaptionCentre が接続済みと表示されていることを確認してから、もう一度お試しください。",
+      "fileRead": "CaptionCentre はこのファイルの音声を読み込めませんでした。別のファイルを試すか、MP3、WAV、MP4 などの一般的な形式に変換してからお試しください。",
+      "unknown": "問題が発生しました。もう一度お試しください。繰り返し起こる場合は「Copy Logs & Report」をクリックして詳細をお送りください。"
+    },
     "addToTimelineFailed": "字幕をタイムラインに追加できませんでした",
     "clipsBlocked": "出力トラックにキャプションを配置できませんでした。「Add to New Track」を試してください。",
-    "reformatFailed": "再整形に失敗"
+    "reformatFailed": "再整形に失敗",
+    "resolveNotConnected": {
+      "title": "DaVinci Resolve に接続されていません",
+      "message": "DaVinci Resolve でプロジェクトとタイムラインを開き、Workspace → Scripts → CaptionCentre を実行してください。または入力元を「ファイル」に切り替えてください。"
+    }
   }
 }

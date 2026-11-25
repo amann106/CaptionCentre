@@ -1,13 +1,13 @@
-# AutoSubs DaVinci Resolve-Integration
+# CaptionCentre DaVinci Resolve Integration
 
-This document describes how AutoSubs integrates with DaVinci Resolve: architecture, communication protocol, Lua server, Fusion macro, and development workflow.
+This document describes how CaptionCentre integrates with DaVinci Resolve: architecture, communication protocol, Lua script, Fusion macro, and development workflow. CaptionCentre is a Windows fork of [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney (MIT), so some file names keep the upstream `autosubs` name.
 
 ## Quick Navigation
 
 **What do you want to do?**
 
 - **Set up development environment** → [Development Workflow](#development-workflow)
-- **Change Resolve integration logic** → [Lua Server](#lua-server-autosubs_corelua)
+- **Change Resolve integration logic** → [Lua script](#lua-script-autosubs_corelua)
 - **Modify the animated caption** → [Caption styles](docs/caption-styles.md)
 - **Understand the architecture** → [Architecture](#architecture)
 
@@ -17,33 +17,40 @@ This document describes how AutoSubs integrates with DaVinci Resolve: architectu
 flowchart TD
     ReactFE[React Frontend] <-->|Tauri IPC| RustBE[Rust Backend]
     RustBE <-->|Tauri command| resolve_bridge[resolve_bridge.rs]
-    resolve_bridge <-->|File mailbox| LuaServer[Lua Server in Resolve]
+    resolve_bridge <-->|File mailbox| LuaServer[Lua bridge in Resolve]
     LuaServer <-->|Resolve API| Resolve[DaVinci Resolve]
     LuaServer <-->|Fusion API| Fusion[Fusion Page]
     Fusion <-->|Macro| Macro[autosubs-macro.setting]
 ```
 
 - **React Frontend**: UI for timeline selection, export settings, subtitle preview
-- **Rust Backend (`resolve_bridge.rs`)**: writes mailbox requests and polls `Fusion.prefs` for the response
-- **Lua Server (`autosubs_core.lua`)**: file-mailbox loop running inside Resolve (Workspace > Scripts)
-- **Fusion Macro (`autoSubs-macro.setting`)**: Fusion template for animated captions with per-word highlighting
+- **Rust Backend (`resolve_bridge.rs`)**: writes mailbox requests and polls the mailbox folder for the ack and response files
+- **Lua bridge (`autosubs_core.lua`)**: file-mailbox loop running inside Resolve (Workspace > Scripts)
+- **Fusion Macro (`autosubs-macro.setting`)**: Fusion template for animated captions with per-word highlighting
 
 ### Why the File Mailbox?
 
-Resolve 21.1 (free edition) sandboxes the Lua state that runs Workspace > Scripts scripts: `io`, `ffi`, `package`, `require`, `os.execute` and `bmd.readdir` are all nil, so the old `ljsocket` HTTP server on port 56002 can no longer exist. The bridge is now a file mailbox, the only transport:
+Two limits of Resolve's free edition shape the bridge:
 
-- **Rust → Lua**: `resolve_bridge.rs` atomically writes `request.lua` (a `return {...}` chunk with an id and a JSON body) into a shared mailbox dir (`<data_local_dir>/com.autosubs/resolve-bridge`). The Lua loop picks it up with `loadfile`.
-- **Lua → Rust**: the Lua side calls `fusion:SetPrefs("Global.AutoSubsBridge.Ack"/".Response", ...)` then `fusion:SavePrefs()`, which flushes `Fusion.prefs` to disk; Rust polls that file. Responses are `<id>:<base64 json>` so Rust never has to parse Fusion's Lua string escaping.
+- **No external scripting.** Connecting to Resolve from outside (the fuscript start-server route and its scripts) is a Studio-only feature. Those scripts were removed from this fork.
+- **A sandboxed script state.** On Resolve 21.2 the Lua state that runs Workspace > Scripts scripts has no `io`, `ffi`, `package`, `require`, `loadfile`, `dofile`, `os.execute`, `fusion:SavePrefs` or `bmd.readdir`, so the old `ljsocket` HTTP server on port 56002 can no longer exist.
 
-The Lua side must not use `io`, `ffi`, `package`, `require`, `os.execute` or `bmd.readdir` anywhere — modules are loaded through `AutoSubs_require` (see `modules/bootstrap.lua`).
+What remains is `fusion:OpenFile(path, mode)` with `ReadLine` and `WriteLine`, which is enough for a line-based mailbox. It is the only transport:
+
+- **Rust → Lua**: `resolve_bridge.rs` writes `request.txt` to a temp file and renames it into the mailbox dir (`<data_local_dir>/com.captioncentre.app/resolve-bridge`, which is `%LOCALAPPDATA%\com.captioncentre.app\resolve-bridge` on Windows). A request is a `CCREQ` header line, chunks of compact JSON, and a `CCEND` line. The Lua loop reads it line by line and decodes it with `dkjson`. Nothing in a request is ever run as Lua.
+- **Lua → Rust**: Lua writes `ack.txt` (request picked up) and `response.txt`, in the same line format. Lua cannot rename files, so Rust only accepts a message once its `CCEND <id>` line is present and the body parses. Response bytes of 0x80 and above travel as `\uE0xx` markers, because Resolve's strings are ANSI on Windows.
+
+The full format is described at the top of `src-tauri/src/resolve_bridge.rs`.
+
+The Lua side must not use `io`, `ffi`, `package`, `require`, `loadfile`, `os.execute` or `bmd.readdir` anywhere. Modules are compiled from a bundle embedded in the launcher, through `CaptionCentre_require` (see `modules/bootstrap.lua`). Write files with `WriteLine` only: `file:Write` writes nothing on 21.x.
 
 ### Resident server
 
-The user starts the bridge once per Resolve session from Workspace → Scripts → AutoSubs. From then on it is **resident**: it keeps running after the app closes (so reopening the app reconnects immediately) and the app never starts or stops it.
+The user starts the bridge once per Resolve session from Workspace → Scripts → CaptionCentre. From then on it is **resident**: it keeps running after the app closes (so reopening the app reconnects immediately) and the app never starts or stops it.
 
-3.10.0 tried a zero-click start: an `AutoSubs.scriptlib` in the Scripts root handed the bootstrap to `fusion:Execute()` at Resolve launch. That was removed in 3.10.1, and the app now deletes any installed copy. A loop started with `fusion:Execute` holds Fusion's shared script executor until it returns (macro control scripts, `comp:Execute` and the Console all queue behind it, and `bmd.wait` does not yield it), so every scripted macro control stopped responding and Fusion text fields dropped focus for the whole session. **Never run a long-lived loop via `fusion:Execute`.** Details: [docs/resident-bridge-fusion-regression.md](docs/resident-bridge-fusion-regression.md).
+Upstream AutoSubs 3.10.0 tried a zero-click start: an `AutoSubs.scriptlib` in the Scripts root handed the bootstrap to `fusion:Execute()` at Resolve launch. That was removed upstream in 3.10.1, and the CaptionCentre app deletes any installed copy. A loop started with `fusion:Execute` holds Fusion's shared script executor until it returns (macro control scripts, `comp:Execute` and the Console all queue behind it, and `bmd.wait` does not yield it), so every scripted macro control stopped responding and Fusion text fields dropped focus for the whole session. **Never run a long-lived loop via `fusion:Execute`.** Details: [docs/resident-bridge-fusion-regression.md](docs/resident-bridge-fusion-regression.md).
 
-In-memory prefs keys coordinate launches (never `SavePrefs`'d). A launch checks `bridge_alive()` before starting: a fresh `Global.AutoSubsBridge.Heartbeat` (written once a second by pre-probe loops, and once at claim time) means alive, otherwise the launch writes a unique `Global.AutoSubsBridge.Probe` token and waits ~1.5 s for the loop to echo it into `Global.AutoSubsBridge.ProbeAck` (the loop polls prefs ~2x/sec). The idle loop deliberately writes **no** prefs: every bound `fusion:` call is marshaled through Resolve's UI event queue, and a queued prefs event landing during Resolve's shutdown teardown crashed the app in `FusionApp::PrefsChanged` — minimal traffic is the mitigation. The winner claims `Global.AutoSubsBridge.Owner` with a unique token (last-writer-wins after a settle window), and a running loop that sees a foreign `Owner` exits. The Utility/Dev scripts launch with `mode = "manual"` (takeover: set `Stop` to the current timestamp, wait up to 4 s for the old loop to exit and clear it, then start fresh) — so running Workspace → Scripts → AutoSubs is the "restart the bridge" path. A loop exits when `Stop` differs from the value it read at startup, so a takeover aimed at a loop busy in a Resolve call still lands when it resumes, and never kills the replacement. Each mailbox request is claimed via `Global.AutoSubsBridge.Claim` before handling, so two briefly-coexisting loops can't run the same request twice.
+In-memory prefs keys under `Global.CaptionCentreBridge.` coordinate launches (they are never saved to disk). A launch checks `bridge_alive()` before starting: it writes a unique `Probe` token and waits for the loop to echo it into `ProbeAck` (the loop polls prefs ~2x/sec). The idle loop deliberately writes **no** prefs: every bound `fusion:` call is marshaled through Resolve's UI event queue, and a queued prefs event landing during Resolve's shutdown teardown crashed the app in `FusionApp::PrefsChanged` — minimal traffic is the mitigation. The winner claims `Owner` with a unique token (last-writer-wins after a settle window), and a running loop that sees a foreign `Owner` exits. Both launch scripts (the shipped one and the dev one) use `mode = "manual"` (takeover: set `Stop`, wait up to 4 s for the old loop to exit and clear it, then start fresh), so running Workspace → Scripts → CaptionCentre is the "restart the bridge" path. A loop exits when `Stop` differs from the value it read at startup, so a takeover aimed at a loop busy in a Resolve call still lands when it resumes, and never kills the replacement. Each mailbox request is claimed via `Claim` before handling, so two briefly-coexisting loops can't run the same request twice.
 
 ## Communication Flow
 
@@ -51,13 +58,13 @@ In-memory prefs keys coordinate launches (never `SavePrefs`'d). A launch checks 
 React Frontend
   → invoke('resolve_bridge', { payload, timeoutSecs })
   → Rust resolve_bridge.rs
-  → write request.lua into the mailbox dir
-  → Lua server (autosubs_core.lua) loadfiles it
+  → write request.txt into the mailbox dir
+  → Lua bridge (autosubs_core.lua) reads it with fusion:OpenFile
   → Resolve/Fusion API
-  → Lua writes Ack + Response to Fusion.prefs → Rust polls → body → Frontend JSON.parse()
+  → Lua writes ack.txt + response.txt → Rust polls → body → Frontend JSON.parse()
 ```
 
-On failure the Lua server returns:
+On failure the Lua bridge returns:
 ```json
 { "error": "Short user-facing message", "detail": "Raw error", "func": "Failed function name" }
 ```
@@ -71,16 +78,18 @@ The frontend `throwIfError` helper in `resolve-api.ts` checks for this and throw
 ```bash
 # In AutoSubs-App/
 npm install
-npm run setup-resolve   # generates AutoSubs (Dev).lua in Resolve's Scripts folder
+npm run setup-resolve   # installs "CaptionCentre (Dev)" in Resolve's Scripts menu
 npm run dev             # starts the app in dev mode
 ```
+
+`npm run setup-resolve` writes `CaptionCentre (Dev).lua` into Resolve's `Scripts/Utility` folder. The shipped app installs its own `CaptionCentre.lua` (from `src-tauri/resources/CaptionCentre.lua`) next to it, so both can exist. External scripting is Studio-only, so there is no server to start from a terminal.
 
 ### Using the Dev Launcher
 
 1. Open DaVinci Resolve
-2. Go to **Workspace → Scripts → AutoSubs (Dev)**
-3. The Lua server starts (no app window)
-4. Edit files in `src-tauri/resources/modules/` and re-run the script to pick up changes
+2. Go to **Workspace → Scripts → CaptionCentre (Dev)**
+3. The Lua bridge starts (no app window)
+4. After editing files in `src-tauri/resources/modules/`, re-run `npm run setup-resolve` (the modules are embedded in the launcher), then run the script again in Resolve
 5. Re-run `npm run setup-resolve` if you move the repository
 
 ### Key Lua Files
@@ -89,43 +98,45 @@ npm run dev             # starts the app in dev mode
 |---|---|
 | `modules/autosubs_core.lua` | Main server and Resolve API functions |
 | `modules/caption_style.lua` | Everything that differs between the two caption kinds |
-| `modules/bootstrap.lua` | Platform detection, `AutoSubs_require` module shim, base64 |
+| `modules/bootstrap.lua` | Platform detection, `CaptionCentre_require` module shim, line-based file I/O, bridge handshake |
 | `modules/font_fallback.lua` | Font fallback for non-Latin scripts |
 | `modules/timecode.lua` | Pure-Lua timecode <-> frame conversion |
 
 ### Debugging
 
 - **Lua**: Use `print()` — output appears in Resolve's Console (**Script → Console**)
-- **Bridge**: Check Rust backend logs for `resolve_bridge` requests; the mailbox dir is `<data_local_dir>/com.autosubs/resolve-bridge` and responses land in `Fusion.prefs` under `Global.AutoSubsBridge.*`
+- **Bridge**: Check Rust backend logs for `resolve_bridge` requests; the mailbox dir is `<data_local_dir>/com.captioncentre.app/resolve-bridge` and holds `request.txt`, `ack.txt` and `response.txt`
+- **Sandbox probes**: `tools/bridge-probe/` lists what Resolve's script state still allows; `AutoSubs-App/tests/bridge_harness/` runs the real launcher under LuaJIT with a mock Resolve (`python -I tests/bridge_harness/run_bridge_test.py <luajit.exe>`); `tools/resolve-test/` adds a Scripts menu entry that opens a test project
 - **Fusion**: Inspect tool inputs in the Fusion inspector or check node connections in the Flow view
 
 ### Common Issues
 
 | Symptom | Fix |
 |---|---|
-| Server not responding | Confirm Resolve is running and the dev script was launched; delete a stale `request.lua` from the mailbox dir if one lingers |
+| Server not responding | Confirm Resolve is running and the dev script was launched; delete a stale `request.txt` from the mailbox dir if one lingers |
 | Macro not found | Verify `autosubs-macro.setting` is in the correct location and re-import if needed |
 | Animation not working | Check KeyStretcherMod connection, verify animation length > 0 and the animation is enabled |
 
-## Lua Server (`autosubs_core.lua`)
+## Lua script (`autosubs_core.lua`)
 
 ### Server Startup
 
-Both scripts are thin **launchers** — they `loadfile` `modules/bootstrap.lua` and call it, which sets up module loading (`AutoSubs_require`) and calls `AutoSubs:Init()`. All real logic lives in `autosubs_core.lua`; there is almost never a reason to edit the launchers.
+Both scripts are thin **launchers**. Each one compiles `bootstrap.lua` from the module bundle embedded in the launcher and calls it. That sets up module loading (`CaptionCentre_require`) and calls `AutoSubs:Init()`. All real logic lives in `autosubs_core.lua`; there is almost never a reason to edit the launchers.
 
-- **Production** (`AutoSubs.lua`): Verifies that `bootstrap.lua` exists at the expected location, then runs it with `mode = "manual"` (restarts the resident bridge).
-- **Development** (`AutoSubs (Dev).lua`): Same pattern, but points at your repo checkout with `dev_mode = true`. Lua edits take effect on next script run.
+- **Production** (`CaptionCentre.lua`): runs the bootstrap with `mode = "manual"` (restarts the resident bridge) and asks the "Open from Resolve" helper to open the app.
+- **Development** (`CaptionCentre (Dev).lua`): same pattern with `dev_mode = true`, but it never opens the installed app.
 
 ### How the Launchers Are Generated
 
-`AutoSubs.lua` is generated — do not hand-edit the installed copy:
+Neither launcher is hand-edited once installed:
 
-- **Template**: `src-tauri/resources/AutoSubs.lua` contains `[[__AUTOSUBS_RESOURCES_FOLDER__]]` / `[[__AUTOSUBS_APP_EXECUTABLE__]]` placeholders, plus `__AUTOSUBS_MAILBOX_DIR__` — a bare expression the app substitutes with a `[[...]]` path on Windows (ANSI-safe so `loadfile` sees the mailbox). Unsubstituted it reads as a nil global and bootstrap derives the path from the environment, so installer templates don't need to handle it.
-- **App startup**: release builds run `resolve_scripts.rs`, which substitutes the real paths and writes `Utility/AutoSubs.lua` into the user's Resolve Scripts folder, but only when the content differs, and deletes a 3.10.0 `AutoSubs.scriptlib` from the Scripts root. This means a Tauri app update refreshes the launcher without a reinstall. Dev builds skip it entirely so the dev launcher wins.
-- **Installers** also drop the launcher before the app first runs: the NSIS hook runs `AutoSubs.exe --install-resolve-scripts` (the same Rust path, but pre-seeding the Scripts tree), the macOS pkg postinstall sed-substitutes the templates, and deb/rpm ship copies generated by `scripts/gen-resolve-linux.js` into `/opt/resolve/Fusion/Scripts/`.
-- **Windows**: Lua's `loadfile` reads narrow `fopen` paths, so the baked bytes are ANSI code page (falling back to the 8.3 short path, then UTF-8) rather than UTF-8.
+- **Bundle**: `scripts/resolve-bundle.js` (`npm run bundle-resolve`, also part of `build:tauri-prep`) embeds every module in `src-tauri/resources/modules/` into `src-tauri/resources/CaptionCentre.bundled.lua`, because the Resolve script state cannot `require` or `loadfile` them.
+- **Template**: `src-tauri/resources/CaptionCentre.lua` has `[[__CC_RESOURCES_FOLDER__]]` / `[[__CC_APP_EXECUTABLE__]]` placeholders, plus `__CC_MAILBOX_DIR__`, a bare expression the app substitutes with a `[[...]]` path (ANSI-safe, so Lua sees the mailbox). Unsubstituted, it reads as a nil global and the launcher prints an error instead of guessing a path.
+- **App startup**: release builds run `resolve_scripts.rs`, which substitutes the real paths and writes `Utility/CaptionCentre.lua` into the user's Resolve Scripts folder, but only when the content differs. It also deletes an `AutoSubs.scriptlib` left by upstream 3.10.0. Dev builds skip all of this so the dev launcher is not shadowed.
+- **Installer**: the NSIS hook runs the app with `--install-resolve-scripts` (the same Rust path), so the launcher is in place before the app first runs.
+- **Windows**: Resolve's file APIs read narrow (ANSI) paths, so the baked bytes are the ANSI code page (falling back to the 8.3 short path, then UTF-8) rather than UTF-8.
 
-`AutoSubs (Dev).lua` follows the same pattern: `npm run setup-resolve` reads the template from `src-tauri/resources/AutoSubs (Dev).lua` and writes a generated copy — with your repo's absolute path baked in — to Resolve's Scripts folder.
+`CaptionCentre (Dev).lua` follows the same pattern: `npm run setup-resolve` reads the template from `scripts/templates/CaptionCentre (Dev).lua`, embeds the modules, bakes in your repo's absolute path and the mailbox path, and writes the result to Resolve's Scripts folder.
 
 ### Exposed Functions
 
@@ -134,7 +145,7 @@ Both scripts are thin **launchers** — they `loadfile` `modules/bootstrap.lua` 
 1. **`src/api/resolve-api.ts`** — TypeScript wrapper that calls `callResolve({ func: 'FunctionName', ...params })` and handles errors
 2. **`modules/autosubs_core.lua`** — Lua handler that runs inside Resolve and does the actual work
 
-Adding a function in only one place will silently do nothing (the call reaches the Lua server but finds no matching handler, or the frontend has no way to invoke it).
+Adding a function in only one place will silently do nothing (the call reaches the Lua bridge but finds no matching handler, or the frontend has no way to invoke it).
 
 A typical pair looks like:
 
@@ -164,11 +175,13 @@ body; a handler that stops or reloads the server returns a control table
 | `ExportAudio` | Exports timeline audio. Non-blocking — poll with `GetExportProgress`. |
 | `GetExportProgress` | Returns export progress `{ active, progress, status }`. |
 | `CancelExport` | Cancels the current audio export. |
+| `Ping` / `GetVersion` | Liveness check and the running script's version. |
+| `ReloadServer` / `Exit` | Reload or stop the bridge loop. |
 | `GetTimelineInfo` | Returns current timeline metadata (frame rate, duration, tracks). |
 | `GetTemplates` | Lists Fusion templates available in the media pool. |
-| `CheckTrackConflicts` | Checks if subtitles would conflict with existing clips on a track. |
+| `FindTimelineCaptions` | Lists the caption clips already on the current timeline, per video track (asked before each send). |
 | `AddSubtitles` | Adds subtitle clips to the timeline using the Fusion macro. |
-| `GeneratePreview` | Renders a single preview frame of a subtitle clip. |
+| `GeneratePreview` | Exports a preview still of a subtitle clip from the timeline. |
 | `BatchApplyStyle` | Restyles caption clips already on the timeline. |
 | `OpenPresetEdit` | Opens a caption in Fusion for editing and keeps it open. |
 | `SavePresetEdit` | Reads the open caption's values, renders its thumbnail, closes. |
@@ -199,66 +212,52 @@ project's media pool. The Lua server expects it to hold a bin named
 
 1. In `AutoSubs-App/`, run `npm run build-caption-template` (optionally
    `npm run build-caption-template -- --version cc-YYYY-MM-DD`; the default is
-   `cc-<today>`). This bakes the macro text, the version, the names and the
-   output path into **CaptionCentre - Build Caption Template.lua** in Resolve's
-   `Scripts/Utility` folder, and empties `AutoSubs-App/.caption-template-build/`.
-2. In Resolve, run **Workspace → Scripts → CaptionCentre - Build Caption
-   Template** and watch **Workspace → Console**. The script saves the open
-   project and switches to its own `CaptionCentre Template Build` project
-   (created on first use), which gets a `CaptionCentre` bin and, for the
-   length of the run, a scratch timeline. Stay in that project until the
-   script finishes: it stops if the project is switched.
-3. When the Console asks, drag the clip on video track 1 of the scratch
-   timeline into the newly created `CaptionCentre` bin, which the script has
-   selected. Resolve has no scripting call that turns a timeline clip into a
-   media pool clip, so this one step is manual. The script checks the clip's
-   version stamp, names it, exports the bin to
-   `AutoSubs-App/.caption-template-build/caption-bin.drb` and removes the
-   scratch timeline.
-4. Back in `AutoSubs-App/`, run `npm run build-caption-template -- finalize`.
-   It checks the staged `.drb` holds the expected bin and clip, replaces
-   `src-tauri/resources/caption-bin.drb` (the previous one stays in the staging
-   folder) and writes the version into `modules/caption_template_version.lua`.
-   Commit both files together.
+   `cc-<today>`). Resolve is not involved: the script rewrites the current
+   `src-tauri/resources/caption-bin.drb` (or `--base <file.drb>`) into
+   `AutoSubs-App/.caption-template-build/caption-bin.drb`. It names the bin and
+   the template clip, puts the macro's tools in the clip's comp wired to
+   `MediaOut1`, stamps the comp with `CaptionCentre.TemplateVersion`, gives
+   every id in the file a fresh UUID, and then checks the result (names,
+   macro token for token against `autosubs-macro.setting`, wiring, stamp).
+2. Run `npm run build-caption-template -- finalize`. It checks the staged
+   `.drb` again, replaces `src-tauri/resources/caption-bin.drb` (the previous
+   one stays in the staging folder) and writes the version into
+   `modules/caption_template_version.lua`. Commit both files together.
+3. Test it once in Resolve: in a scratch project, let the app import the
+   template (Send to Timeline), and check the captions look and animate as
+   before.
 
-The Resolve-side script never reads, writes or renames files (the Scripts Lua
-state has no `io`, `ffi`, `os.rename` or `bmd.readfile`); the Node step does all
-of that. See [`docs/maintainer-template-release.md`](docs/maintainer-template-release.md)
-for the Resolve quirks it works around.
+The code is in `AutoSubs-App/scripts/caption-drb.mjs` (the rewrite and the
+checks) and `AutoSubs-App/scripts/drb-codec.mjs` (the `.drb` format);
+`npm test` runs their round-trip tests against the shipped file. See
+[`docs/maintainer-template-release.md`](docs/maintainer-template-release.md)
+for the file format and what in it is measured versus assumed.
 
-## Platform-Specific Notes
+The older route through Resolve is still available as
+`npm run build-caption-template -- --in-resolve`: it bakes the macro into
+**CaptionCentre - Build Caption Template.lua** in Resolve's `Scripts/Utility`
+folder, to be run from **Workspace → Scripts** before `-- finalize`. It does
+not work on Resolve 21.2, where `comp:Paste` adds nothing.
 
-### Windows
+## Paths (Windows)
 
-- Windows paths from `os.getenv` are ANSI-codepage bytes, which is what `loadfile`/file APIs expect — do not convert them
-- App: `%LOCALAPPDATA%\AutoSubs\AutoSubs.exe`
-- Resources: `%LOCALAPPDATA%\AutoSubs\resources`
-- Scripts: `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\`
+CaptionCentre is Windows-only, so these are the paths that matter:
 
-### macOS
+- App data and mailbox: `%LOCALAPPDATA%\com.captioncentre.app\resolve-bridge`
+- Scripts: `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\` (holds `CaptionCentre.lua`, `CaptionCentre (Dev).lua` and the template build script)
+- Windows paths from `os.getenv` are ANSI-codepage bytes, which is what `fusion:OpenFile` expects. Do not convert them.
 
-- App: `/Applications/AutoSubs.app`
-- Resources: `/Applications/AutoSubs.app/Contents/Resources/resources`
-- Scripts: `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/`
-
-### Linux
-
-- App: `/usr/bin/autosubs`
-- Resources: `/usr/lib/autosubs/resources`
-- Scripts: `/opt/resolve/Fusion/Scripts/Utility/` or `$HOME/.local/share/DaVinciResolve/Fusion/Scripts/Utility/`
+The macOS and Linux paths in `resolve_bridge.rs` and `setup-resolve-dev.js` are left over from upstream and are not tested here.
 
 ## API Reference
 
-App-specific docs live here; all general Resolve/Fusion reference lives in the skill (single source of truth):
+App-specific docs live here. General Resolve and Fusion reference text lives in `docs/resolve-reference/` at the repo root (Resolve 21.2 scripting and Fusion docs as text):
 
-- `docs/caption-styles.md` — the two caption kinds, the preset format, and the editing round trip (app-specific)
-- `docs/animation-system.md` — how the AutoSubs macro implements its animations (app-specific)
-- `docs/maintainer-template-release.md` — regenerating `caption-bin.drb` (maintainers)
-- `davinci-resolve-fusion/` — the general Resolve/Fusion skill (distributed separately; also the reference for this project):
-    - `references/resolve-api.txt` — Resolve scripting API (re-sync with `davinci-resolve-fusion/scripts/update-resolve-api.sh`)
-    - `references/fusion-manual/00-index.md` — Fusion manual, split one-file-per-class for easy searching
-    - `references/animation.md`, `references/macro-authoring.md`, `references/fusion-templates.md` — general guides
-    - `examples/` — runnable Resolve API examples
+- `docs/caption-styles.md` - the two caption kinds, the preset format, and the editing round trip (app-specific)
+- `docs/animation-system.md` - how the macro implements its animations (app-specific)
+- `docs/maintainer-template-release.md` - regenerating `caption-bin.drb` (maintainers)
+- `docs/resident-bridge-fusion-regression.md` - why the bridge only runs from the Scripts menu (historical record)
+- `../docs/resolve-reference/` - Resolve scripting API, Fusion manual, Fuse and template guides
 
 Blackmagic's documentation is limited and sometimes outdated. `autosubs_core.lua` is the most reliable reference for working Resolve API usage.
 

@@ -23,6 +23,23 @@ export class ResolveApiError extends Error {
 }
 
 /**
+ * True when a bridge call failed because the CaptionCentre script is not
+ * running in Resolve (the mailbox request was never picked up). The text is
+ * `RESOLVE_OFFLINE_MESSAGE` in src-tauri/src/resolve_bridge.rs; the other two
+ * cover the old HTTP bridge's errors.
+ */
+export function isResolveOfflineError(error: unknown): boolean {
+  const message =
+    error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return (
+    message.includes("DaVinci Resolve is not running") ||
+    message.includes("CaptionCentre bridge is unavailable") ||
+    message.includes("Connection refused") ||
+    message.includes("tcp connect error")
+  );
+}
+
+/**
  * Inspect a Lua-server JSON response and throw if it indicates failure. The
  * Lua server returns `{ error: "<short>", detail: "<raw>" }` (or
  * `{ error: true, message, detail }` for legacy handlers) on failure; on
@@ -145,18 +162,20 @@ export async function getTemplates(force = false): Promise<Template[]> {
   return Array.isArray(data) ? data : [];
 }
 
-export interface ConflictInfo {
-  hasConflicts: boolean;
-  conflictingClips?: Array<{ start: number; end: number; name: string }>;
-  trackName?: string;
-  subtitleRange?: { start: number; end: number };
-  totalConflicts?: number;
-  trackExists?: boolean;
-  message?: string;
+/** Caption clips already on the current timeline, per video track. */
+export interface TimelineCaptions {
+  hasCaptions: boolean;
+  total: number;
+  tracks: Array<{ index: number; name: string; count: number }>;
   error?: string;
 }
 
-export type ConflictMode = 'replace' | 'skip' | 'new_track' | null;
+/**
+ * The answer to "Remove the previous captions?": "remove" deletes every
+ * caption clip on the timeline (and tracks that leaves empty) first, "keep"
+ * puts the new captions on a new top track. null when there were none.
+ */
+export type CaptionMode = 'remove' | 'keep' | null;
 
 // Emitted by the Resolve Lua server when the CaptionCentre Caption macro's default
 // font was auto-swapped to something that supports the transcript's script
@@ -182,6 +201,8 @@ export interface AddSubtitlesResult {
     noFusionComp?: number;
     /** Segments skipped for falling outside the timeline's range. */
     skipped?: number;
+    /** Previous caption clips deleted first ("Remove and send"). */
+    captionsRemoved?: number;
     detail?: string;
   } | false;
 }
@@ -205,23 +226,21 @@ export interface GeneratePreviewResult {
   fontSwap?: FontSwapInfo | null;
 }
 
-export async function checkTrackConflicts(
-  filename: string,
-  outputTrack: string,
-): Promise<ConflictInfo> {
-  const filePath = await getSubtitleDocumentPath(filename);
-  return callResolve({
-    func: 'CheckTrackConflicts',
-    filePath,
-    trackIndex: outputTrack,
-  });
+export async function findTimelineCaptions(): Promise<TimelineCaptions> {
+  const data = await callResolve({ func: 'FindTimelineCaptions' });
+  throwIfError(data, 'FindTimelineCaptions');
+  return {
+    hasCaptions: Boolean(data?.hasCaptions),
+    total: Number(data?.total) || 0,
+    tracks: Array.isArray(data?.tracks) ? data.tracks : [],
+  };
 }
 
 export async function addSubtitlesToTimeline(
   filename: string,
   currentTemplate: string,
   outputTrack: string,
-  conflictMode: ConflictMode = null,
+  captionMode: CaptionMode = null,
   presetSettings?: Record<string, unknown>,
 ): Promise<AddSubtitlesResult> {
   const filePath = await getSubtitleDocumentPath(filename);
@@ -230,7 +249,7 @@ export async function addSubtitlesToTimeline(
     filePath,
     templateName: currentTemplate,
     trackIndex: outputTrack,
-    conflictMode,
+    captionMode,
     presetSettings,
   });
   // Top-level failure (e.g. the server-side handler's pcall caught an error).

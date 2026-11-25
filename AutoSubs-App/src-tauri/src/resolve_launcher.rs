@@ -19,9 +19,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use once_cell::sync::Lazy;
 use serde::Serialize;
+use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::resolve_bridge::{mailbox_dir, APP_DATA_DIR_NAME};
 
@@ -101,6 +105,93 @@ pub fn set_open_from_resolve(enabled: bool) -> Result<OpenFromResolveStatus, Str
         unregister()?;
     }
     Ok(status())
+}
+
+// ---------------------------------------------------------------------------
+// Launch requests seen by the running app
+// ---------------------------------------------------------------------------
+//
+// The watcher opens the app (or brings a running one forward) without telling
+// it why, so the app reads the same launch-request.txt itself: a fresh request
+// means the user just ran Workspace > Scripts > CaptionCentre in Resolve, and
+// the frontend switches to DaVinci Resolve mode with Timeline audio.
+//
+// `check_launch_request` runs once in setup (before the webview loads, so an
+// app started by the watcher sees its request), from the single-instance
+// callback, and once a second from a small polling thread (which also covers a
+// running app when the watcher is turned off). The newest request already
+// handled is remembered, so each Scripts-menu run is acted on once.
+// `LAUNCH_PENDING` holds the result until the frontend takes it: an event
+// emitted before the frontend listens is not lost.
+
+/// Emitted to the frontend when a new launch request is seen.
+pub const RESOLVE_LAUNCH_EVENT: &str = "resolve-launch";
+
+static LAST_HANDLED_REQUEST: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
+static LAUNCH_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// The complete request in launch-request.txt (`"<os.time()> <unique>"`), or
+/// `None` when the file is missing or still being written.
+fn read_launch_request() -> Option<String> {
+    let path = mailbox_dir().ok()?.join(LAUNCH_REQUEST_FILE);
+    let bytes = fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    parse_launch_request(&text).map(str::to_string)
+}
+
+/// True for a fresh request that was not handled before; marks it handled.
+fn is_new_launch_request(request: &str, now: i64) -> bool {
+    if !is_fresh(request, now) {
+        return false;
+    }
+    let Ok(mut last) = LAST_HANDLED_REQUEST.lock() else {
+        return false;
+    };
+    if last.as_deref() == Some(request) {
+        return false;
+    }
+    *last = Some(request.to_string());
+    true
+}
+
+/// Checks for a new launch request and, if there is one, marks it pending
+/// for the frontend and emits `RESOLVE_LAUNCH_EVENT`. Returns false only when
+/// the file is missing or incomplete (so the poller retries).
+pub fn check_launch_request<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Some(request) = read_launch_request() else {
+        return false;
+    };
+    if is_new_launch_request(&request, unix_secs()) {
+        tracing::info!("open from Resolve: launch request seen; switching to DaVinci Resolve mode");
+        LAUNCH_PENDING.store(true, Ordering::SeqCst);
+        let _ = app.emit(RESOLVE_LAUNCH_EVENT, ());
+    }
+    true
+}
+
+/// Starts the once-a-second check for launch requests in the running app.
+/// Only reads the file when its modification time changes; a read that
+/// catches Lua mid-write is retried on the next tick.
+pub fn watch_launch_requests<R: Runtime>(app: AppHandle<R>) {
+    check_launch_request(&app);
+    std::thread::spawn(move || {
+        let path = mailbox_dir().ok().map(|d| d.join(LAUNCH_REQUEST_FILE));
+        let mut seen_mtime = path.as_deref().and_then(modified);
+        loop {
+            std::thread::sleep(POLL_INTERVAL);
+            let mtime = path.as_deref().and_then(modified);
+            if mtime.is_some() && mtime != seen_mtime && check_launch_request(&app) {
+                seen_mtime = mtime;
+            }
+        }
+    });
+}
+
+/// Returns true once after the app was opened or brought forward from
+/// Resolve, then false until the next launch request.
+#[tauri::command]
+pub fn take_resolve_launch() -> bool {
+    LAUNCH_PENDING.swap(false, Ordering::SeqCst)
 }
 
 fn status() -> OpenFromResolveStatus {
@@ -529,6 +620,17 @@ CCEND"), Some("1700000000 t1"));
         assert_eq!(parse_launch_request("CCLAUNCH 1 1700000000 t1
 "), None);
         assert_eq!(parse_launch_request("LaunchRequest = \"1 x\""), None);
+    }
+
+    #[test]
+    fn launch_requests_are_handled_once_and_only_when_fresh() {
+        let now = 1_800_000_000;
+        assert!(!is_new_launch_request("1799990000 old", now));
+        assert!(is_new_launch_request("1800000000 run-a", now));
+        // The same Scripts-menu run seen again (poller + single-instance).
+        assert!(!is_new_launch_request("1800000000 run-a", now));
+        // A later run is new again.
+        assert!(is_new_launch_request("1800000003 run-b", now));
     }
 
     #[test]

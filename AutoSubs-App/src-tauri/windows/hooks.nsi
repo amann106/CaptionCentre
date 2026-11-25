@@ -5,13 +5,13 @@
   ; Stop the Open from Resolve watcher (resolve_launcher.rs) before the
   ; "CaptionCentre is running" check, which would otherwise ask the user to
   ; close an app they never see.
-  IfFileExists "$INSTDIR\CaptionCentre.exe" 0 +2
-    ExecWait '"$INSTDIR\CaptionCentre.exe" --stop-resolve-watcher' $0
+  IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" 0 +2
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --stop-resolve-watcher' $0
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  IfFileExists "$INSTDIR\CaptionCentre.exe" 0 +2
-    ExecWait '"$INSTDIR\CaptionCentre.exe" --stop-resolve-watcher' $0
+  IfFileExists "$INSTDIR\${MAINBINARYNAME}.exe" 0 +2
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --stop-resolve-watcher' $0
   ; Updates run the old uninstaller with /UPDATE; keep the login entry and the
   ; Resolve script then — the new version's postinstall rewrites both.
   ${If} $UpdateMode <> 1
@@ -27,5 +27,5 @@
   ; (resolve_scripts.rs), so a failure here is recoverable — don't check $0.
   ; It also adds and starts the Open from Resolve watcher, so the script opens
   ; the app right away.
-  ExecWait '"$INSTDIR\CaptionCentre.exe" --install-resolve-scripts' $0
+  ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --install-resolve-scripts' $0
 !macroend

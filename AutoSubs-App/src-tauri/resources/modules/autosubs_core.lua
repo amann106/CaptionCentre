@@ -117,15 +117,26 @@ local currentExportJob = {
         markOut = 0, -- mark out (frames) - may display in UI as timecode
         offset = 0   -- offset on timeline in seconds (regardless of timeline start)
     },
-    trackStates = nil,
+    -- Everything below the restore fields is captured by ExportAudio before it
+    -- changes anything, and put back by restore_export_state() as soon as the
+    -- export ends, however it ends.
+    trackStates = nil, -- audio track enabled states
     clipBoundaries = nil,
-    -- Captured before ExportAudio, restored by restore_user_state() in AddSubtitles.
     savedMarks = nil, -- raw GetMarkInOut() dict (relative frame values)
-    -- Render config captured before ExportAudio pushes audio-only settings,
-    -- restored by cleanup_render_job() on every export exit path.
+    -- Render config captured before ExportAudio pushes audio-only settings.
     renderSnapshot = nil,
+    pageToRestore = nil, -- the Resolve page the user was on
+    -- The project and timeline (GetUniqueId) the export changed: the restore
+    -- touches nothing else.
+    projectId = nil,
+    timelineId = nil,
+    restorePending = false,
+    -- How the export ended, kept for a progress poll that comes after the
+    -- bridge watchdog already settled it.
+    finalResult = nil,
     -- One-shot flag: a job that never left the queue gets a single restart.
-    restartAttempted = false
+    restartAttempted = false,
+    restartedAt = nil
 }
 
 -- Helper that wraps a Resolve-facing operation in pcall and returns a
@@ -681,39 +692,6 @@ get_audio_tracks = function()
     return tracks
 end
 
-local function reset_tracks()
-    resolve:OpenPage("edit")
-    local timeline = project:GetCurrentTimeline()
-    local audioTracks = timeline:GetTrackCount("audio")
-    for i = 1, audioTracks do
-        timeline:SetTrackEnable("audio", i, currentExportJob["trackStates"][i])
-    end
-    currentExportJob["clipBoundaries"] = nil
-end
-
--- Restore the user's pre-export In/Out markers. No-ops if nothing was saved
--- (standalone AddSubtitles without a prior export).
-local function restore_user_state()
-    if currentExportJob.savedMarks == nil then return end
-
-    local timeline = project:GetCurrentTimeline()
-    if timeline and timeline.SetMarkInOut then
-        for _, markType in ipairs({ "audio", "video" }) do
-            local m = currentExportJob.savedMarks[markType]
-            local ok = false
-            if m and m["in"] ~= nil and m["out"] ~= nil then
-                ok = pcall(timeline.SetMarkInOut, timeline, m["in"], m["out"], markType)
-            elseif timeline.ClearMarkInOut then
-                ok = pcall(timeline.ClearMarkInOut, timeline, markType)
-            end
-            if not ok then
-                print("[CaptionCentre] restore_user_state: could not restore " .. markType .. " markers")
-            end
-        end
-    end
-    currentExportJob.savedMarks = nil
-end
-
 -- Snapshot the user's render configuration before ExportAudio overwrites it.
 -- A temporary preset captures the whole deliver state (format, codec, target
 -- dir, export flags); the format/codec + render-mode reads are a fallback for
@@ -731,30 +709,30 @@ local function snapshot_render_state()
     return snap
 end
 
--- Remove our render job from the Deliver queue and restore the user's
--- pre-export render configuration. Called on every export exit path
--- (complete/fail/cancel) so the Deliver page is left as it was found.
-local function cleanup_render_job()
-    local pid = currentExportJob.pid
+-- Remove our render job from the Deliver queue of `proj` and restore the
+-- user's pre-export render configuration. Only restore_export_state() calls
+-- this, with the project the export ran in (checked by id).
+local function cleanup_render_job(proj, job)
+    local pid = job.pid
     if pid ~= nil then
-        pcall(function() project:DeleteRenderJob(pid) end)
-        currentExportJob.pid = nil
+        pcall(function() proj:DeleteRenderJob(pid) end)
+        job.pid = nil
     end
 
-    local snap = currentExportJob.renderSnapshot
-    currentExportJob.renderSnapshot = nil
+    local snap = job.renderSnapshot
+    job.renderSnapshot = nil
     if snap == nil then return end
     if snap.presetName ~= nil then
-        pcall(function() project:LoadRenderPreset(snap.presetName) end)
-        pcall(function() project:DeleteRenderPreset(snap.presetName) end)
+        pcall(function() proj:LoadRenderPreset(snap.presetName) end)
+        pcall(function() proj:DeleteRenderPreset(snap.presetName) end)
     else
         if type(snap.formatCodec) == "table" and snap.formatCodec["format"] and snap.formatCodec["codec"] then
             pcall(function()
-                project:SetCurrentRenderFormatAndCodec(snap.formatCodec["format"], snap.formatCodec["codec"])
+                proj:SetCurrentRenderFormatAndCodec(snap.formatCodec["format"], snap.formatCodec["codec"])
             end)
         end
         if snap.renderMode ~= nil then
-            pcall(function() project:SetCurrentRenderMode(snap.renderMode) end)
+            pcall(function() proj:SetCurrentRenderMode(snap.renderMode) end)
         end
         -- No preset snapshot to reload, and the API can't read render settings
         -- back — the best possible restore is resetting the export flags and
@@ -762,7 +740,7 @@ local function cleanup_render_job()
         -- the user on audio-only settings. Keys per RenderSettings in the
         -- 21.2 scripting reference.
         pcall(function()
-            project:SetRenderSettings({
+            proj:SetRenderSettings({
                 ExportVideo = true,
                 ExportAudio = true,
                 SelectAllFrames = true
@@ -772,8 +750,140 @@ local function cleanup_render_job()
     -- A render preset may or may not carry the render mode, so put it back
     -- either way (SetCurrentRenderMode: 0 individual clips, 1 single clip).
     if snap.presetName ~= nil and snap.renderMode ~= nil then
-        pcall(function() project:SetCurrentRenderMode(snap.renderMode) end)
+        pcall(function() proj:SetCurrentRenderMode(snap.renderMode) end)
     end
+end
+
+-- ---------------------------------------------------------------------------
+-- Putting the project back after an audio export
+--
+-- ExportAudio changes the user's project in four ways: it mutes the audio
+-- tracks they did not pick, moves Resolve to the Deliver page, rewrites the
+-- render settings (and queues a render job), and the render's MarkIn/MarkOut
+-- move the timeline's In/Out marks. restore_export_state() puts all four
+-- back as soon as the export no longer needs them, on every way an export
+-- ends: finished or failed (seen by a progress poll, or by the bridge loop's
+-- own watchdog when the app is gone and nobody polls), failed to start,
+-- cancelled (the app also sends CancelExport when it closes), and the bridge
+-- loop stopping (Exit, a takeover by a new launch, a reload). Each part is
+-- cleared once it has been put back, so calling it again does nothing.
+--
+-- It only ever touches the project and timeline the export changed. The
+-- project is fetched fresh and compared by GetUniqueId(): using a handle
+-- from a project that is no longer open crashes Resolve (measured). The
+-- timeline is looked up by id inside that project. While another project is
+-- open nothing is touched and the restore stays pending; the watchdog
+-- finishes it once the user opens that project again.
+-- ---------------------------------------------------------------------------
+
+local function unique_id(obj)
+    local id = call_api(obj, "GetUniqueId")
+    if type(id) == "string" and id ~= "" then return id end
+    return nil
+end
+
+-- The project `job` ran in, fetched fresh, or nil when another project (or
+-- none) is open now.
+local function export_project(job)
+    if job.projectId == nil then return nil end
+    local ok, current = pcall(function() return projectManager:GetCurrentProject() end)
+    if not ok or not current then return nil end
+    if unique_id(current) ~= job.projectId then return nil end
+    return current
+end
+
+-- The timeline `job` changed, looked up by id in `proj`, or nil when it no
+-- longer exists there.
+local function export_timeline(proj, job)
+    if job.timelineId == nil then return nil end
+    local current = call_api(proj, "GetCurrentTimeline")
+    if current and unique_id(current) == job.timelineId then return current end
+    local count = call_api(proj, "GetTimelineCount")
+    if type(count) ~= "number" then return nil end
+    for index = 1, count do
+        local candidate = call_api(proj, "GetTimelineByIndex", index)
+        if candidate and unique_id(candidate) == job.timelineId then return candidate end
+    end
+    return nil
+end
+
+local function restore_tracks(timeline, job)
+    local states = job.trackStates
+    if states == nil then return end
+    job.trackStates = nil
+    local count = tonumber(call_api(timeline, "GetTrackCount", "audio")) or 0
+    for i = 1, count do
+        if states[i] ~= nil then
+            local set = call_api(timeline, "SetTrackEnable", "audio", i, states[i])
+            if not set then
+                print("[CaptionCentre] Could not restore audio track " .. i .. " to " ..
+                    (states[i] and "enabled" or "disabled"))
+            end
+        end
+    end
+end
+
+-- Put back the user's In/Out marks as GetMarkInOut() returned them (relative
+-- frames): a saved pair is set again, a missing one is cleared.
+local function restore_marks(timeline, job)
+    local saved = job.savedMarks
+    if saved == nil then return end
+    job.savedMarks = nil
+    for _, markType in ipairs({ "audio", "video" }) do
+        local m = saved[markType]
+        local ok
+        if type(m) == "table" and m["in"] ~= nil and m["out"] ~= nil then
+            ok = call_api(timeline, "SetMarkInOut", m["in"], m["out"], markType)
+        else
+            ok = call_api(timeline, "ClearMarkInOut", markType)
+        end
+        if not ok then
+            print("[CaptionCentre] Could not restore the timeline's " .. markType .. " In/Out marks")
+        end
+    end
+end
+
+-- Leave the Deliver page for the page the user was on, unless they have
+-- already moved somewhere else themselves.
+local function restore_page(job)
+    local page = job.pageToRestore
+    if page == nil then return end
+    job.pageToRestore = nil
+    local current = call_api(resolve, "GetCurrentPage")
+    if current ~= nil and current ~= "deliver" then return end
+    if page ~= "deliver" then
+        call_api(resolve, "OpenPage", page)
+    end
+end
+
+-- Returns true when nothing is left to restore.
+local function restore_export_state(job)
+    if not job.restorePending then return true end
+    local proj = export_project(job)
+    if not proj then
+        if not job.restoreDeferredLogged then
+            job.restoreDeferredLogged = true
+            print("[CaptionCentre] The project the audio export changed is not open; " ..
+                "its tracks, marks and render settings will be restored when it is open again")
+        end
+        return false
+    end
+    -- Render settings first, while Resolve is still on the Deliver page; the
+    -- marks after them, since the render range shares the timeline marks.
+    cleanup_render_job(proj, job)
+    local timeline = export_timeline(proj, job)
+    if timeline then
+        restore_tracks(timeline, job)
+        restore_marks(timeline, job)
+    elseif job.trackStates ~= nil or job.savedMarks ~= nil then
+        print("[CaptionCentre] The timeline the audio export changed is gone; " ..
+            "its audio tracks and In/Out marks cannot be restored")
+        job.trackStates, job.savedMarks = nil, nil
+    end
+    restore_page(job)
+    job.clipBoundaries = nil
+    job.restorePending = false
+    return true
 end
 
 -- AddRenderJob() hands back "" (or nothing) when Resolve could not queue the
@@ -933,9 +1043,128 @@ local function check_track_empty(trackIndex, markIn, markOut)
     return #trackItems == 0
 end
 
+-- Seconds a restarted render job gets to leave the queue before it counts as
+-- failed. Both the app's progress poll and the bridge watchdog look at the
+-- job, so the grace is time-based, not "the next look".
+local RESTART_GRACE_SECONDS = 2
+
+-- The render of the active export has stopped: work out how it ended, keep
+-- that answer for the app's next progress poll (the app may be gone, or the
+-- watchdog may get here first), and put the user's project back. Returns the
+-- progress response. `proj` is the export's own project (export_project).
+local function settle_export(proj)
+    local job = currentExportJob
+    -- IsRenderingInProgress() going false only means Resolve stopped
+    -- rendering — it does NOT mean the job actually succeeded. Check
+    -- the job's real status so a silently failed render (e.g. bad
+    -- output path, disk full, no encoder) is reported as an error
+    -- instead of a fabricated success with a non-existent file.
+    -- The check runs before cleanup_render_job() deletes the job.
+    --
+    -- Resolve localizes JobStatus (e.g. "Finalizado", "Concluído",
+    -- "Завершено"), so we cannot compare only to the English word
+    -- "Complete". A real failure is indicated by a non-empty Error
+    -- field or an unfinished CompletionPercentage.
+    local jobStatus, jobError, completionPercentage
+    if job.pid then
+        local ok, status = pcall(function()
+            return proj:GetRenderJobStatus(job.pid)
+        end)
+        if ok and type(status) == "table" then
+            jobStatus = status["JobStatus"]
+            jobError = status["Error"]
+            completionPercentage = status["CompletionPercentage"]
+        end
+    end
+
+    local detail
+    if jobError and tostring(jobError) ~= "" then
+        detail = tostring(jobError)
+    elseif type(completionPercentage) == "number" and completionPercentage < 100 then
+        detail = "Render job incomplete (" .. tostring(completionPercentage) .. "%)"
+        if jobStatus then
+            detail = detail .. ": " .. tostring(jobStatus)
+        end
+    end
+
+    local neverStarted = detail and not job.cancelled
+        and (jobError == nil or tostring(jobError) == "")
+        and (completionPercentage == nil or completionPercentage == 0)
+
+    -- A job Resolve queued but never started (still 'Ready' at 0%, no
+    -- error) gets one restart before being reported as failed, and a
+    -- short grace to get going. A job with a real error is never restarted.
+    if neverStarted and job.restartedAt ~= nil
+        and os.time() - job.restartedAt < RESTART_GRACE_SECONDS then
+        return {
+            active = true,
+            progress = job.progress,
+            message = "Export in progress...",
+            pid = job.pid
+        }
+    end
+    if neverStarted and not job.restartAttempted then
+        job.restartAttempted = true
+        print("[CaptionCentre] Render job never started; attempting one restart")
+        local restartOk, restarted = pcall(function() return proj:StartRendering({ job.pid }) end)
+        if restartOk and restarted ~= false then
+            job.restartedAt = os.time()
+            return {
+                active = true,
+                progress = job.progress,
+                message = "Export in progress...",
+                pid = job.pid
+            }
+        end
+    end
+
+    job.active = false
+    local result
+    if job.cancelled then
+        result = {
+            active = false,
+            progress = job.progress,
+            cancelled = true,
+            message = "Export was cancelled"
+        }
+    elseif detail then
+        print("[CaptionCentre] Export did not complete successfully: " .. detail)
+        result = {
+            active = false,
+            progress = job.progress,
+            error = true,
+            message = "Audio export failed in Resolve",
+            detail = detail
+        }
+    else
+        -- Normal completion (Resolve may report a localized JobStatus here).
+        job.progress = 100
+        result = {
+            active = false,
+            progress = 100,
+            completed = true,
+            message = "Export completed successfully",
+            audioInfo = job.audioInfo
+        }
+    end
+    job.finalResult = result
+
+    -- Drop our render job, restore the render settings, tracks, marks and page.
+    restore_export_state(job)
+    return result
+end
+
 -- Get the current export progress
 function GetExportProgress()
-    if not currentExportJob.active then
+    local job = currentExportJob
+    if not job.active then
+        -- The export may have ended without this poll (the watchdog settled
+        -- it): report how it ended, and finish a restore that was waiting
+        -- for its project to be open again.
+        restore_export_state(job)
+        if job.finalResult then
+            return job.finalResult
+        end
         return {
             active = false,
             progress = 0,
@@ -943,199 +1172,199 @@ function GetExportProgress()
         }
     end
 
-    if currentExportJob.cancelled then
+    if job.cancelled then
         return {
             active = false,
-            progress = currentExportJob.progress,
+            progress = job.progress,
             cancelled = true,
             message = "Export was cancelled"
         }
     end
 
-    -- Check if render is still in progress
-    if currentExportJob.pid then
-        local renderInProgress = false
-        local success, result = pcall(function()
-            return project:IsRenderingInProgress()
-        end)
-
-        if success then
-            renderInProgress = result
-        end
-
-        if renderInProgress then
-            -- Progress comes from our own job's status (GetRenderJobStatus
-            -- with the job id). If Resolve can't report it, fall back to the
-            -- playhead position between 'mark in' and 'mark out'.
-            local pct = render_job_progress(currentExportJob.pid)
-            if type(pct) == "number" then
-                currentExportJob.progress = math.max(0, math.min(100, math.floor(pct + 0.5)))
-            else
-                pcall(function()
-                    local timeline = project:GetCurrentTimeline()
-                    local currentTimecode = timeline:GetCurrentTimecode()
-                    local frameRate = timeline_setting(timeline, "timelineFrameRate")
-
-                    -- Playhead position in frames
-                    local playheadPosition = timecode.frame_from_timecode(currentTimecode, tonumber(frameRate))
-
-                    -- Mark in and out from audioInfo (inclusive frames)
-                    local markIn = currentExportJob.audioInfo.markIn
-                    local markOut = currentExportJob.audioInfo.markOut
-                    local span = math.max(1, markOut - markIn)
-
-                    currentExportJob.progress = math.max(0, math.min(100,
-                        math.floor(((playheadPosition - markIn) / span) * 100 + 0.5)))
-                end)
-            end
-
-            return {
-                active = true,
-                progress = currentExportJob.progress,
-                message = "Export in progress...",
-                pid = currentExportJob.pid
-            }
-        else
-            -- IsRenderingInProgress() going false only means Resolve stopped
-            -- rendering — it does NOT mean the job actually succeeded. Check
-            -- the job's real status so a silently failed render (e.g. bad
-            -- output path, disk full, no encoder) is reported as an error
-            -- instead of a fabricated success with a non-existent file.
-            -- The check runs before cleanup_render_job() deletes the job.
-            --
-            -- Resolve localizes JobStatus (e.g. "Finalizado", "Concluído",
-            -- "Завершено"), so we cannot compare only to the English word
-            -- "Complete". A real failure is indicated by a non-empty Error
-            -- field or an unfinished CompletionPercentage.
-            local jobStatus, jobError, completionPercentage
-            if currentExportJob.pid then
-                local ok, status = pcall(function()
-                    return project:GetRenderJobStatus(currentExportJob.pid)
-                end)
-                if ok and type(status) == "table" then
-                    jobStatus = status["JobStatus"]
-                    jobError = status["Error"]
-                    completionPercentage = status["CompletionPercentage"]
-                end
-            end
-
-            local detail
-            if jobError and tostring(jobError) ~= "" then
-                detail = tostring(jobError)
-            elseif type(completionPercentage) == "number" and completionPercentage < 100 then
-                detail = "Render job incomplete (" .. tostring(completionPercentage) .. "%)"
-                if jobStatus then
-                    detail = detail .. ": " .. tostring(jobStatus)
-                end
-            end
-
-            -- A job Resolve queued but never started (still 'Ready' at 0%,
-            -- no error) gets one restart before being reported as failed. A
-            -- job with a real error is never restarted.
-            if detail and not currentExportJob.cancelled
-                and (jobError == nil or tostring(jobError) == "")
-                and (completionPercentage == nil or completionPercentage == 0)
-                and not currentExportJob.restartAttempted then
-                currentExportJob.restartAttempted = true
-                print("[CaptionCentre] Render job never started; attempting one restart")
-                local restartOk, restarted = pcall(start_render_job, currentExportJob.pid)
-                if restartOk and restarted ~= false then
-                    return {
-                        active = true,
-                        progress = currentExportJob.progress,
-                        message = "Export in progress...",
-                        pid = currentExportJob.pid
-                    }
-                end
-            end
-
-            -- Export completed - check if it was cancelled or completed normally
-            currentExportJob.active = false
-
-            -- Reset track states and open edit page, then drop our render job
-            -- and restore the user's pre-export render configuration.
-            reset_tracks()
-            cleanup_render_job()
-
-            if currentExportJob.cancelled then
-                return {
-                    active = false,
-                    progress = currentExportJob.progress,
-                    cancelled = true,
-                    message = "Export was cancelled"
-                }
-            end
-
-            if detail then
-                print("[CaptionCentre] Export did not complete successfully: " .. detail)
-                return {
-                    active = false,
-                    progress = currentExportJob.progress,
-                    error = true,
-                    message = "Audio export failed in Resolve",
-                    detail = detail
-                }
-            end
-
-            -- Normal completion (Resolve may report a localized JobStatus here).
-            currentExportJob.progress = 100
-            return {
-                active = false,
-                progress = 100,
-                completed = true,
-                message = "Export completed successfully",
-                audioInfo = currentExportJob.audioInfo
-            }
-        end
-    else
+    if not job.pid then
         -- No PID available - something went wrong
-        currentExportJob.active = false
-        return {
+        job.active = false
+        restore_export_state(job)
+        job.finalResult = {
             active = false,
             progress = 0,
             error = true,
             message = "Export job lost - no process ID available"
         }
+        return job.finalResult
     end
+
+    -- Every call below goes to the export's own project. If the user has
+    -- opened another one, the old project's handles must not be used.
+    local proj = export_project(job)
+    if not proj then
+        job.active = false
+        job.finalResult = {
+            active = false,
+            progress = job.progress,
+            error = true,
+            message = "The Resolve project changed during the audio export",
+            detail = "Another project was opened while CaptionCentre was exporting audio. Open the original " ..
+                "project again; CaptionCentre restores its audio tracks, In/Out marks and render settings then."
+        }
+        return job.finalResult
+    end
+
+    -- Check if render is still in progress
+    local renderInProgress = false
+    local success, result = pcall(function()
+        return proj:IsRenderingInProgress()
+    end)
+    if success then
+        renderInProgress = result
+    end
+
+    if not renderInProgress then
+        return settle_export(proj)
+    end
+
+    -- Progress comes from our own job's status (GetRenderJobStatus with the
+    -- job id). If Resolve can't report it, fall back to the playhead
+    -- position between 'mark in' and 'mark out'.
+    local pct = nil
+    pcall(function()
+        local status = proj:GetRenderJobStatus(job.pid)
+        if type(status) == "table" then
+            pct = status["CompletionPercentage"]
+        end
+    end)
+    if type(pct) == "number" then
+        job.progress = math.max(0, math.min(100, math.floor(pct + 0.5)))
+    else
+        pcall(function()
+            local timeline = export_timeline(proj, job)
+            local currentTimecode = timeline:GetCurrentTimecode()
+            local frameRate = timeline_setting(timeline, "timelineFrameRate")
+
+            -- Playhead position in frames
+            local playheadPosition = timecode.frame_from_timecode(currentTimecode, tonumber(frameRate))
+
+            -- Mark in and out from audioInfo (inclusive frames)
+            local markIn = job.audioInfo.markIn
+            local markOut = job.audioInfo.markOut
+            local span = math.max(1, markOut - markIn)
+
+            job.progress = math.max(0, math.min(100,
+                math.floor(((playheadPosition - markIn) / span) * 100 + 0.5)))
+        end)
+    end
+
+    return {
+        active = true,
+        progress = job.progress,
+        message = "Export in progress...",
+        pid = job.pid
+    }
 end
 
--- Cancel the current export operation
+-- Cancel the current export operation. The app also sends this when it is
+-- closed, so an export never outlives the app with the user's project changed.
 function CancelExport()
-    if not currentExportJob.active then
+    local job = currentExportJob
+    if not job.active then
+        -- Nothing running; still finish a restore that was left pending.
+        restore_export_state(job)
         return {
             success = false,
             message = "No export in progress to cancel"
         }
     end
 
-    if currentExportJob.pid then
-        local success, err = pcall(function()
-            project:StopRendering()
-        end)
-
-        -- reset tracks to original state and return to edit page
-        reset_tracks()
-
-        if success then
-            cleanup_render_job()
-            currentExportJob.cancelled = true
-            currentExportJob.active = false
-            return {
-                success = true,
-                message = "Export cancelled successfully"
-            }
-        else
-            return {
-                success = false,
-                message = "Failed to cancel export: " .. (err or "unknown error")
-            }
-        end
-    else
+    local proj = export_project(job)
+    if not proj then
+        -- The render belongs to a project that is not open; its handles must
+        -- not be used. The watchdog restores it once it is open again.
         return {
             success = false,
-            message = "No render job to cancel"
+            message = "The project that was exporting audio is not open in Resolve"
         }
     end
+
+    if job.pid then
+        local success, err = pcall(function()
+            proj:StopRendering()
+        end)
+        if not success then
+            -- Still rendering: the watchdog reports it cancelled and restores
+            -- the project as soon as the render stops.
+            job.cancelled = true
+            return {
+                success = false,
+                message = "Failed to cancel export: " .. tostring(err or "unknown error")
+            }
+        end
+    end
+
+    job.cancelled = true
+    job.active = false
+    job.finalResult = {
+        active = false,
+        progress = job.progress,
+        cancelled = true,
+        message = "Export was cancelled"
+    }
+    restore_export_state(job)
+    return {
+        success = true,
+        message = "Export cancelled successfully"
+    }
+end
+
+-- Called from the bridge loop about twice a second. Settles an export whose
+-- render has stopped even when nobody polls (the app was closed or crashed),
+-- and finishes a restore that waited for its project to be open again. Cheap
+-- when there is nothing to do: no Resolve call at all.
+local function export_watchdog()
+    local job = currentExportJob
+    if job.active then
+        if job.pid == nil then return end
+        local proj = export_project(job)
+        if not proj then return end
+        local ok, rendering = pcall(function() return proj:IsRenderingInProgress() end)
+        if ok and not rendering then
+            local settled, err = pcall(settle_export, proj)
+            if not settled then
+                print("[CaptionCentre] Export watchdog: " .. tostring(err))
+            end
+        end
+    elseif job.restorePending then
+        local restored, err = pcall(restore_export_state, job)
+        if not restored then
+            print("[CaptionCentre] Export watchdog restore: " .. tostring(err))
+        end
+    end
+end
+
+-- The bridge is stopping (Exit, a takeover by a new launch, a reload): nobody
+-- will collect the export any more, so stop its render and put the project
+-- back now.
+local function abandon_export()
+    local job = currentExportJob
+    if job.active then
+        local proj = export_project(job)
+        if not proj then
+            print("[CaptionCentre] Bridge stopping during an audio export in a project that is not open; " ..
+                "its render could not be stopped")
+            return
+        end
+        if job.pid then
+            pcall(function() proj:StopRendering() end)
+        end
+        job.cancelled = true
+        job.active = false
+        job.finalResult = {
+            active = false,
+            progress = job.progress,
+            cancelled = true,
+            message = "Export was cancelled"
+        }
+    end
+    restore_export_state(job)
 end
 
 -- Helper function to get individual clips with their boundaries (for segment-based transcription)
@@ -1272,6 +1501,8 @@ end
 -- positional argument.
 function ExportAudio(req)
     local outputDir, inputTracks, exportRange = req.outputDir, req.inputTracks, req.exportRange
+    -- Settle and restore an earlier export first if its render has ended.
+    pcall(export_watchdog)
     -- Drop leftover CaptionCentre render jobs from earlier exports so the Deliver
     -- queue stays clean. With nothing rendering this is unconditionally safe;
     -- a queued-but-dead one can also leave IsRenderingInProgress() stuck true.
@@ -1292,7 +1523,32 @@ function ExportAudio(req)
         }
     end
 
-    -- Initialize export job state
+    local timeline = project:GetCurrentTimeline()
+    if not timeline then
+        return {
+            error = true,
+            message = "Failed to start audio export",
+            detail = "No timeline is open in Resolve."
+        }
+    end
+    -- The restore after the export is matched to this project and timeline
+    -- by id (see restore_export_state); without an id it could not be done
+    -- safely, so the export does not start.
+    local projectId = unique_id(project)
+    if projectId == nil then
+        return {
+            error = true,
+            message = "Failed to start audio export",
+            detail = "Resolve did not report an id for the current project."
+        }
+    end
+    if currentExportJob.restorePending then
+        print("[CaptionCentre] An earlier export's restore was still waiting for its project; " ..
+            "a new export replaces it")
+    end
+
+    -- Initialize export job state. restorePending stays true until
+    -- restore_export_state() has put everything below back.
     currentExportJob = {
         active = true,
         pid = nil,
@@ -1301,91 +1557,95 @@ function ExportAudio(req)
         startTime = os.time(),
         audioInfo = nil,
         trackStates = nil,
+        savedMarks = nil,
         renderSnapshot = nil,
-        restartAttempted = false
+        restartAttempted = false,
+        restartedAt = nil,
+        projectId = projectId,
+        timelineId = unique_id(timeline),
+        pageToRestore = nil,
+        restorePending = true,
+        finalResult = nil,
     }
+    local job = currentExportJob
 
-    local timeline = project:GetCurrentTimeline()
-    local audioTracks = timeline:GetTrackCount("audio")
-
-    -- Save track states immediately for restoration or error
-    local trackStates = {}
-    for i = 1, audioTracks do
-        local state = timeline:GetIsTrackEnabled("audio", i)
-        trackStates[i] = state
-    end
-    currentExportJob["trackStates"] = trackStates
-
-    -- Create Set of selected track indices for quick lookup
-    local selected = {}
-    for _, v in ipairs(inputTracks) do
-        local n = tonumber(v)
-        if n then selected[n] = true end
-    end
-
-    -- Enable selected tracks (disable / mute others)
-    for i = 1, audioTracks do
-        local isEnabled = selected[i] == true
-        timeline:SetTrackEnable("audio", i, isEnabled)
-    end
-
-    local exportName = EXPORT_JOB_PREFIX ..
-        os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(math.random(100000, 999999))
-
-    -- Determine the broad region to export (in/out markers or entire
-    -- timeline) as an inclusive [first, last] frame range.
-    local rangeStart, rangeEnd
-    if exportRange == "inout" then
-        local ok, inPt, outPt = pcall(get_marker_range, timeline)
-        if ok then
-            rangeStart, rangeEnd = inPt, outPt
-        else
-            -- GetMarkInOut() requires Resolve 20+, fall back to current In/Out points
-            print("[CaptionCentre] No markers found — using current In/Out points")
-        end
-    else
-        rangeStart = timeline:GetStartFrame()
-        rangeEnd = last_frame_of(timeline:GetEndFrame())
-    end
-
-    -- Render range: inclusive MarkIn/MarkOut frames, or nil to keep the
-    -- Deliver page's own In/Out.
-    local marks = nil
-
-    -- Trim to actual clip boundaries (skip leading/trailing silence). Fall back
-    -- to the full region if no clips are found (nil would crash the print below).
-    if rangeStart then
-        local exportStart, exportEnd = get_clip_boundaries(timeline, selected, rangeStart, rangeEnd)
-        if exportStart == nil or exportEnd == nil then
-            print("[CaptionCentre] No clips found in export range — falling back to full region " ..
-                tostring(rangeStart) .. " - " .. tostring(rangeEnd))
-            exportStart = rangeStart
-            exportEnd = rangeEnd
-        end
-        marks = { MarkIn = exportStart, MarkOut = math.max(exportStart, exportEnd) }
-        print("[CaptionCentre] Export range: " .. tostring(marks.MarkIn) .. " - " .. tostring(marks.MarkOut))
-    end
-
-    -- Capture markers before the Deliver switch clobbers them.
-    currentExportJob.savedMarks = nil
-    if timeline.GetMarkInOut then
-        pcall(function()
-            currentExportJob.savedMarks = timeline:GetMarkInOut() or nil
-        end)
-    end
-
-    -- Must switch to Deliver page to start render and customise settings (wierd quirk of Resolve API)
-    resolve:OpenPage("deliver")
-
-    -- Capture the user's render configuration before we overwrite it, so
-    -- cleanup_render_job() can put the Deliver page back afterwards.
-    currentExportJob.renderSnapshot = snapshot_render_state()
-
-    -- Every mutation after the snapshot lives inside this pcall so a throw
-    -- anywhere still runs the start-failure path (reset_tracks +
-    -- cleanup_render_job) instead of leaving the user's Deliver settings
-    -- half-overwritten.
+    -- Every change to the user's project lives inside this pcall so a throw
+    -- anywhere still runs the start-failure path (restore_export_state)
+    -- instead of leaving tracks muted or Deliver settings half-overwritten.
     local success, err = pcall(function()
+        local audioTracks = timeline:GetTrackCount("audio")
+
+        -- Save track states and In/Out marks before anything changes them.
+        local trackStates = {}
+        for i = 1, audioTracks do
+            local state = timeline:GetIsTrackEnabled("audio", i)
+            trackStates[i] = state
+        end
+        job.trackStates = trackStates
+        local marksOk, savedMarks = pcall(function() return timeline:GetMarkInOut() end)
+        if marksOk and type(savedMarks) == "table" then
+            job.savedMarks = savedMarks
+        end
+
+        -- Create Set of selected track indices for quick lookup
+        local selected = {}
+        for _, v in ipairs(inputTracks) do
+            local n = tonumber(v)
+            if n then selected[n] = true end
+        end
+
+        -- Enable selected tracks (disable / mute others)
+        for i = 1, audioTracks do
+            local isEnabled = selected[i] == true
+            timeline:SetTrackEnable("audio", i, isEnabled)
+        end
+
+        local exportName = EXPORT_JOB_PREFIX ..
+            os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(math.random(100000, 999999))
+
+        -- Determine the broad region to export (in/out markers or entire
+        -- timeline) as an inclusive [first, last] frame range.
+        local rangeStart, rangeEnd
+        if exportRange == "inout" then
+            local ok, inPt, outPt = pcall(get_marker_range, timeline)
+            if ok then
+                rangeStart, rangeEnd = inPt, outPt
+            else
+                -- GetMarkInOut() requires Resolve 20+, fall back to current In/Out points
+                print("[CaptionCentre] No markers found — using current In/Out points")
+            end
+        else
+            rangeStart = timeline:GetStartFrame()
+            rangeEnd = last_frame_of(timeline:GetEndFrame())
+        end
+
+        -- Render range: inclusive MarkIn/MarkOut frames, or nil to keep the
+        -- Deliver page's own In/Out.
+        local marks = nil
+
+        -- Trim to actual clip boundaries (skip leading/trailing silence). Fall back
+        -- to the full region if no clips are found (nil would crash the print below).
+        if rangeStart then
+            local exportStart, exportEnd = get_clip_boundaries(timeline, selected, rangeStart, rangeEnd)
+            if exportStart == nil or exportEnd == nil then
+                print("[CaptionCentre] No clips found in export range — falling back to full region " ..
+                    tostring(rangeStart) .. " - " .. tostring(rangeEnd))
+                exportStart = rangeStart
+                exportEnd = rangeEnd
+            end
+            marks = { MarkIn = exportStart, MarkOut = math.max(exportStart, exportEnd) }
+            print("[CaptionCentre] Export range: " .. tostring(marks.MarkIn) .. " - " .. tostring(marks.MarkOut))
+        end
+
+        -- Must switch to Deliver page to start render and customise settings
+        -- (a quirk of the Resolve API). Remember the page to come back to.
+        job.pageToRestore = call_api(resolve, "GetCurrentPage") or "edit"
+        resolve:OpenPage("deliver")
+
+        -- Capture the user's render configuration before we overwrite it, so
+        -- cleanup_render_job() can put the Deliver page back afterwards.
+        job.renderSnapshot = snapshot_render_state()
+
         -- 'Audio Only' is a stock preset, but its name is localized on non-English
         -- Resolve installs, so the load can silently fail. Without it the job renders
         -- with whatever preset was last selected and the app waits for a WAV that
@@ -1447,7 +1707,7 @@ function ExportAudio(req)
                 (marks and (" for frames " .. marks.MarkIn .. " - " .. marks.MarkOut) or "") ..
                 ". Check the Deliver page for a warning about the render range or output folder.")
         end
-        currentExportJob.pid = pid
+        job.pid = pid
         local started = start_render_job(pid)
         if not started then
             -- Resolve occasionally refuses the start while the Deliver page is
@@ -1512,16 +1772,15 @@ function ExportAudio(req)
             markOut = markOut,
             offset = timeOffsetInSeconds
         }
-        currentExportJob.audioInfo = audioInfo
+        job.audioInfo = audioInfo
 
         print("Export started with PID: " .. tostring(pid) .. ", path: " .. audioInfo.path)
     end)
 
     -- Handle export start result
     if not success then
-        reset_tracks()
-        cleanup_render_job()
-        currentExportJob.active = false
+        job.active = false
+        restore_export_state(job)
         local detail = tostring(err or "unknown error")
         print("[CaptionCentre] ExportAudio failed to start: " .. detail)
         return {
@@ -1534,9 +1793,30 @@ function ExportAudio(req)
         return {
             started = true,
             message = "Export started successfully. Use GetExportProgress to monitor progress.",
-            pid = currentExportJob.pid
+            pid = job.pid
         }
     end
+end
+
+-- True only for a caption clip: a Fusion title whose comp holds the
+-- CaptionCentre macro or a Text+ tool and no MediaIn (a MediaIn means the
+-- comp sits on a footage clip the user added Fusion work to). Anything the
+-- API cannot answer for counts as NOT a caption, so "replace" can only ever
+-- delete clips it positively recognised.
+local function is_caption_clip(item)
+    local ok, result = pcall(function()
+        local count = item:GetFusionCompCount()
+        if not count or count < 1 then return false end
+        local comp = item:GetFusionCompByIndex(1)
+        if not comp then return false end
+        local hasText = comp:FindTool(caption_style.TOOL_NAME) or comp:FindTool("Template")
+            or comp:FindToolByID("TextPlus")
+        if not hasText then return false end
+        local media = comp:GetToolList(false, "MediaIn")
+        if type(media) ~= "table" then return false end
+        return next(media) == nil
+    end)
+    return ok and result == true
 end
 
 local function sanitize_track_index(timeline, trackIndex, markIn, markOut)
@@ -1554,78 +1834,49 @@ local function sanitize_track_index(timeline, trackIndex, markIn, markOut)
     return math.floor(numeric)
 end
 
--- Check for existing clips on a track that would conflict with new subtitles
--- Returns conflict info: { hasConflicts, conflictingClips: [{start, end, name}], trackName }
-function CheckTrackConflicts(req)
-    local filePath, trackIndex = req.filePath, req.trackIndex
-    local timeline = project:GetCurrentTimeline()
-    if not timeline then
-        return { hasConflicts = false, error = "No active timeline" }
-    end
-    local timelineStart = timeline:GetStartFrame()
-    local frame_rate = timeline_setting(timeline, "timelineFrameRate")
-
-    -- Subtitle data arrives decoded on the request (the app reads the file
-    -- itself); filePath only identifies which transcript it came from.
-    local data = req.subtitleData
-    if type(data) ~= "table" then
-        return {
-            hasConflicts = false,
-            error = "Could not read subtitle file",
-            detail = "request did not include subtitleData"
-        }
-    end
-
-    local subtitles = data["segments"]
-    if not subtitles or #subtitles == 0 then
-        return { hasConflicts = false, message = "No subtitles to add" }
-    end
-
-    -- Get the time range of new subtitles
-    local firstSubStart = to_frames(subtitles[1]["start"], frame_rate) + timelineStart
-    local lastSubEnd = to_frames(subtitles[#subtitles]["end"], frame_rate) + timelineStart
-
-    -- Validate track index
-    trackIndex = tonumber(trackIndex)
-    if not trackIndex or trackIndex <= 0 or trackIndex > timeline:GetTrackCount("video") then
-        return { hasConflicts = false, trackExists = false, message = "Track does not exist" }
-    end
-
-    -- Get track name
-    local trackName = timeline:GetTrackName("video", trackIndex) or ("Video " .. trackIndex)
-
-    -- Get existing clips on the track
-    local existingClips = timeline:GetItemListInTrack("video", trackIndex)
-    if not existingClips or #existingClips == 0 then
-        return { hasConflicts = false, trackName = trackName, message = "Track is empty" }
-    end
-
-    -- Find clips that overlap with the new subtitle range
-    local conflictingClips = {}
-    for _, clip in ipairs(existingClips) do
-        local clipStart = clip:GetStart()
-        local clipEnd = clip:GetEnd()
-
-        -- Check if clip overlaps with subtitle range
-        if clipStart < lastSubEnd and clipEnd > firstSubStart then
-            table.insert(conflictingClips, {
-                start = (clipStart - timelineStart) / frame_rate,
-                ["end"] = (clipEnd - timelineStart) / frame_rate,
-                name = clip:GetName() or "Unnamed clip"
-            })
+-- Every caption clip on the timeline, per video track: { { index, clips } }
+-- in track order. A caption is what is_caption_clip recognises (a Fusion
+-- title holding the CaptionCentre macro or a Text+, with no MediaIn), so the
+-- user's video and every other clip are never counted or touched.
+local function caption_clips_by_track(timeline)
+    local byTrack = {}
+    local trackCount = tonumber(timeline:GetTrackCount("video")) or 0
+    for idx = 1, trackCount do
+        local items = timeline:GetItemListInTrack("video", idx)
+        local captions = {}
+        if type(items) == "table" then
+            for _, item in ipairs(items) do
+                if is_caption_clip(item) then captions[#captions + 1] = item end
+            end
+        end
+        if #captions > 0 then
+            byTrack[#byTrack + 1] = { index = idx, clips = captions }
         end
     end
+    return byTrack
+end
 
-    return {
-        hasConflicts = #conflictingClips > 0,
-        conflictingClips = conflictingClips,
-        trackName = trackName,
-        subtitleRange = {
-            start = (firstSubStart - timelineStart) / frame_rate,
-            ["end"] = (lastSubEnd - timelineStart) / frame_rate
-        },
-        totalConflicts = #conflictingClips
-    }
+-- Asked by Send to Timeline before every send: does the current timeline
+-- already hold captions, and on which video tracks? When it does, the app
+-- asks "Remove the previous captions?" and sends AddSubtitles with
+-- captionMode "remove" or "keep".
+-- Returns { hasCaptions, total, tracks = { { index, name, count } } }.
+function FindTimelineCaptions()
+    refresh_project()
+    local timeline = project and project:GetCurrentTimeline()
+    if not timeline then
+        return { hasCaptions = false, total = 0, tracks = {}, error = "No active timeline" }
+    end
+    local tracks, total = {}, 0
+    for _, entry in ipairs(caption_clips_by_track(timeline)) do
+        local okName, name = pcall(function() return timeline:GetTrackName("video", entry.index) end)
+        if not okName or type(name) ~= "string" or name == "" then
+            name = "Video " .. entry.index
+        end
+        tracks[#tracks + 1] = { index = entry.index, name = name, count = #entry.clips }
+        total = total + #entry.clips
+    end
+    return { hasCaptions = total > 0, total = total, tracks = tracks }
 end
 
 local function load_subtitle_data(req)
@@ -1741,91 +1992,163 @@ local function get_template(rootFolder, templateName, timeline)
     return templateItem, template_frame_rate, nil, resolvedName
 end
 
-local function apply_conflict_mode(timeline, subtitles, trackIndex, conflictMode, frame_rate, timelineStart)
-    if conflictMode == "new_track" then
-        local existingClips = timeline:GetItemListInTrack("video", trackIndex)
-        if existingClips and #existingClips > 0 then
-            local firstSubStart = to_frames(subtitles[1]["start"], frame_rate) + timelineStart
-            local lastSubEnd = to_frames(subtitles[#subtitles]["end"], frame_rate) + timelineStart
-            local hasConflict = false
-            for _, clip in ipairs(existingClips) do
-                if clip:GetStart() < lastSubEnd and clip:GetEnd() > firstSubStart then
-                    hasConflict = true
-                    break
-                end
-            end
-            if hasConflict then
-                trackIndex = timeline:GetTrackCount("video") + 1
-                timeline:AddTrack("video")
-                print("[CaptionCentre] Created new track: " .. trackIndex)
-            else
-                print("[CaptionCentre] No conflicts on track " .. trackIndex .. ", using existing track")
-            end
+-- "Remove and send": deletes every caption clip on the timeline (captions
+-- only, see is_caption_clip), then deletes each of those tracks that is now
+-- completely empty. Video 1 and any track that still holds another clip are
+-- never deleted. Returns the number of clips removed and the deleted track
+-- indices (as numbered before the deletion), in ascending order.
+local function remove_timeline_captions(timeline)
+    local removed, deletedTracks = 0, {}
+    local byTrack = caption_clips_by_track(timeline)
+    for _, entry in ipairs(byTrack) do
+        local okBatch, res = pcall(function() return timeline:DeleteClips(entry.clips, false) end)
+        if okBatch and res ~= false then
+            removed = removed + #entry.clips
         else
-            print("[CaptionCentre] Track " .. trackIndex .. " is empty, using existing track")
-        end
-        return trackIndex, subtitles, nil
-    end
-
-    if conflictMode == "replace" then
-        local existingClips = timeline:GetItemListInTrack("video", trackIndex)
-        if existingClips and #existingClips > 0 then
-            local firstSubStart = to_frames(subtitles[1]["start"], frame_rate) + timelineStart
-            local lastSubEnd = to_frames(subtitles[#subtitles]["end"], frame_rate) + timelineStart
-
-            local clipsToDelete = {}
-            for _, clip in ipairs(existingClips) do
-                local clipStart = clip:GetStart()
-                local clipEnd = clip:GetEnd()
-                if clipStart < lastSubEnd and clipEnd > firstSubStart then
-                    table.insert(clipsToDelete, clip)
+            -- One bad handle can make Resolve refuse the whole list; retry
+            -- one clip at a time so the rest still go.
+            for _, clip in ipairs(entry.clips) do
+                local ok, one = pcall(function() return timeline:DeleteClips({ clip }, false) end)
+                if ok and one ~= false then
+                    removed = removed + 1
+                else
+                    print("[CaptionCentre] Could not delete caption clip: " .. tostring(one))
                 end
             end
-
-            for _, clip in ipairs(clipsToDelete) do
-                timeline:DeleteClips({ clip }, false)
-            end
-            print("[CaptionCentre] Deleted " .. #clipsToDelete .. " conflicting clips")
         end
-
-        return trackIndex, subtitles, nil
     end
+    -- Highest index first so lower indices stay valid while deleting.
+    for i = #byTrack, 1, -1 do
+        local idx = byTrack[i].index
+        if idx > 1 then
+            local items = timeline:GetItemListInTrack("video", idx)
+            if type(items) ~= "table" or next(items) == nil then
+                local ok, res = pcall(function() return timeline:DeleteTrack("video", idx) end)
+                if ok and res ~= false then
+                    table.insert(deletedTracks, 1, idx)
+                end
+            end
+        end
+    end
+    print("[CaptionCentre] Removed " .. removed .. " previous caption clips and " .. #deletedTracks ..
+        " empty tracks")
+    return removed, deletedTracks
+end
 
-    if conflictMode == "skip" then
-        local existingClips = timeline:GetItemListInTrack("video", trackIndex)
-        if existingClips and #existingClips > 0 then
-            local filteredSubtitles = {}
-            for _, subtitle in ipairs(subtitles) do
-                local subStart = to_frames(subtitle["start"], frame_rate) + timelineStart
-                local subEnd = to_frames(subtitle["end"], frame_rate) + timelineStart
+-- Where a track index lands after the tracks in `deletedTracks` were
+-- deleted: shifted down by each deleted track below it, or nil when that
+-- track itself was deleted.
+local function remap_track_index(index, deletedTracks)
+    local shift = 0
+    for _, d in ipairs(deletedTracks) do
+        if d == index then return nil end
+        if d < index then shift = shift + 1 end
+    end
+    return index - shift
+end
 
-                local hasConflict = false
-                for _, clip in ipairs(existingClips) do
-                    local clipStart = clip:GetStart()
-                    local clipEnd = clip:GetEnd()
-                    if subStart < clipEnd and subEnd > clipStart then
-                        hasConflict = true
-                        break
+-- True when video track `idx` has any clip overlapping [firstFrame, lastFrame).
+local function track_busy(timeline, idx, firstFrame, lastFrame)
+    local items = timeline:GetItemListInTrack("video", idx)
+    if type(items) ~= "table" then return false end
+    for _, clip in ipairs(items) do
+        local ok, s, e = pcall(function() return clip:GetStart(), clip:GetEnd() end)
+        if ok and s and e and s < lastFrame and e > firstFrame then return true end
+    end
+    return false
+end
+
+local function add_top_track(timeline)
+    timeline:AddTrack("video")
+    local idx = timeline:GetTrackCount("video")
+    print("[CaptionCentre] Created new track: " .. idx)
+    return idx
+end
+
+-- The lowest-numbered video track with no clip in [firstFrame, lastFrame);
+-- a new track at the top only when every existing track is busy. Empty
+-- tracks left behind (e.g. emptied caption tracks Resolve did not delete)
+-- are reused this way instead of piling up new tracks.
+local function first_free_track(timeline, firstFrame, lastFrame)
+    local count = tonumber(timeline:GetTrackCount("video")) or 0
+    for idx = 1, count do
+        if not track_busy(timeline, idx, firstFrame, lastFrame) then
+            return idx
+        end
+    end
+    return add_top_track(timeline)
+end
+
+-- Picks the video track the new captions go on. captionMode is the answer to
+-- "Remove the previous captions?" ("remove" / "keep"), or nil when the
+-- timeline had no captions. "First free track" below means the lowest-numbered
+-- video track with no clip in the caption range, or a new track at the top
+-- only when none is free (first_free_track). The rule, in order:
+--   1. "keep": the first free track; old captions stay as is (their tracks
+--      are busy, so the new captions land above or beside them).
+--   2. "remove": old captions (and the tracks that leaves empty) are deleted
+--      first (remove_timeline_captions). If the selected track was one of
+--      the deleted tracks, use the first free track.
+--   3. Otherwise the selected track ("0" or an invalid index means a new
+--      track, see sanitize_track_index), unless that track has a clip in the
+--      caption range (e.g. the user's video on Video 1): then the first free
+--      track. Captions are never written over other clips.
+-- Speakers pinned to the selected track follow the captions to the chosen one.
+-- Returns trackIndex, speakers, captionsRemoved.
+local function choose_caption_track(timeline, subtitles, speakers, trackIndex, captionMode, frame_rate,
+                                    timelineStart, markIn, markOut)
+    local firstFrame = to_frames(subtitles[1]["start"], frame_rate) + timelineStart
+    local lastFrame = to_frames(subtitles[#subtitles]["end"], frame_rate) + timelineStart
+    -- The selected track's index as the timeline numbers it now; nil when it
+    -- was deleted or is not a real track number.
+    local selected = tonumber(trackIndex)
+    selected = selected and selected >= 1 and math.floor(selected) or nil
+    local removed = 0
+
+    local chosen
+    if captionMode == "keep" then
+        chosen = first_free_track(timeline, firstFrame, lastFrame)
+    else
+        local selectedDeleted = false
+        if captionMode == "remove" then
+            local deletedTracks
+            removed, deletedTracks = remove_timeline_captions(timeline)
+            if selected then
+                selected = remap_track_index(selected, deletedTracks)
+                selectedDeleted = selected == nil
+                if selected then trackIndex = tostring(selected) end
+            end
+            -- Speakers pinned to a track follow the shift; one whose track was
+            -- deleted falls back to the caption track (empty = trackIndex).
+            if speakers then
+                for _, speaker in ipairs(speakers) do
+                    local st = tonumber(speaker.track)
+                    if st and st >= 1 then
+                        local r = remap_track_index(math.floor(st), deletedTracks)
+                        speaker.track = r and tostring(r) or ""
                     end
                 end
-
-                if not hasConflict then
-                    table.insert(filteredSubtitles, subtitle)
-                end
             end
-
-            print("[CaptionCentre] Skipped " .. (#subtitles - #filteredSubtitles) .. " conflicting subtitles")
-            subtitles = filteredSubtitles
-
-            if #subtitles == 0 then
-                print("[CaptionCentre] All subtitles skipped due to conflicts")
-                return trackIndex, subtitles,
-                    { success = true, message = "All subtitles skipped due to existing content", added = 0 }
+        end
+        if selectedDeleted then
+            chosen = first_free_track(timeline, firstFrame, lastFrame)
+        else
+            chosen = sanitize_track_index(timeline, trackIndex, markIn, markOut)
+            if track_busy(timeline, chosen, firstFrame, lastFrame) then
+                print("[CaptionCentre] Track " .. chosen .. " has other clips in the caption range")
+                chosen = first_free_track(timeline, firstFrame, lastFrame)
             end
         end
     end
 
-    return trackIndex, subtitles, nil
+    if speakers and selected and chosen ~= selected then
+        for _, speaker in ipairs(speakers) do
+            if tonumber(speaker.track) == selected then
+                speaker.track = tostring(chosen)
+            end
+        end
+    end
+    return chosen, speakers, removed
 end
 
 local function normalize_speaker_id(id)
@@ -2150,16 +2473,17 @@ local function apply_subtitle_text(timelineItems, clipCount, subtitles, clipSubt
 end
 
 -- Add subtitles to the timeline using the specified template
--- conflictMode: "replace" (delete existing), "skip" (write around conflicts), "new_track" (use new track), nil (default/old behavior)
+-- captionMode: the answer to "Remove the previous captions?" ("remove" or
+-- "keep"), nil when the timeline had none. See choose_caption_track.
 -- presetSettings: optional opaque table of CaptionCentre Caption macro input values
 -- (captured via OpenPresetEdit/SavePresetEdit). Ignored for non-animated templates.
 function AddSubtitles(req)
     local filePath, trackIndex, templateName = req.filePath, req.trackIndex, req.templateName
-    local conflictMode, presetSettings = req.conflictMode, req.presetSettings
+    local captionMode, presetSettings = req.captionMode, req.presetSettings
     refresh_project()
     resolve:OpenPage("edit")
 
-    -- Wrap placement so restore_user_state() runs on every exit path.
+    -- Wrap placement so the export restore below runs on every exit path.
     local result
     local ok, err = pcall(function()
         result = (function()
@@ -2191,22 +2515,10 @@ function AddSubtitles(req)
                 speakersExist = true
             end
 
-            trackIndex = sanitize_track_index(timeline, trackIndex, markIn, markOut)
-
             local frame_rate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
             if not frame_rate then
                 return make_error("Failed to add subtitles", "Could not read the timeline frame rate")
             end
-
-            local earlyResult = nil
-            trackIndex, subtitles, earlyResult = apply_conflict_mode(timeline, subtitles, trackIndex, conflictMode,
-                frame_rate,
-                timelineStart)
-            if earlyResult then
-                return earlyResult
-            end
-
-            speakers = sanitize_speaker_tracks(timeline, speakers, trackIndex, markIn, markOut)
 
             local rootFolder = call_api(mediaPool, "GetRootFolder")
             local templateItem, template_frame_rate, templateErr, resolvedTemplateName = get_template(rootFolder,
@@ -2214,6 +2526,13 @@ function AddSubtitles(req)
             if not templateItem then
                 return make_error("Template not found", templateErr)
             end
+
+            -- Only now, with the template found, may old captions be removed.
+            local captionsRemoved
+            trackIndex, speakers, captionsRemoved = choose_caption_track(timeline, subtitles, speakers, trackIndex,
+                captionMode, frame_rate, timelineStart, markIn, markOut)
+
+            speakers = sanitize_speaker_tracks(timeline, speakers, trackIndex, markIn, markOut)
 
             local clipList, clipSubtitleIndex, skippedBounds = build_clip_list(subtitles, speakers, speakersExist,
                 trackIndex, templateItem, frame_rate, template_frame_rate, timelineStart, timeline:GetEndFrame(),
@@ -2424,6 +2743,7 @@ function AddSubtitles(req)
                     total = applyStats.total,
                     noFusionComp = applyStats.noFusionComp,
                     skipped = skippedBounds,
+                    captionsRemoved = captionsRemoved,
                     detail = applyStats.firstError
                 }
             elseif applyStats and applyStats.failed == applyStats.total and applyStats.total > 0 then
@@ -2437,11 +2757,15 @@ function AddSubtitles(req)
                 return make_error(short, applyStats.firstError, errCode)
             end
 
-            return { ok = true, fontSwap = fontSwap }
+            return { ok = true, fontSwap = fontSwap, captionsRemoved = captionsRemoved }
         end)() -- end of inner placement function
     end)
 
-    restore_user_state()
+    -- Normally a no-op: an export restores its marks as soon as it ends.
+    -- This finishes one still waiting (its project was not open then).
+    if not currentExportJob.active then
+        restore_export_state(currentExportJob)
+    end
 
     if not ok then
         return make_error("Failed to add subtitles", err)
@@ -3176,7 +3500,7 @@ local handlers = {
     GetExportProgress = function() return GetExportProgress() end,
     CancelExport = function() return CancelExport() end,
     ExportAudio = function(req) return ExportAudio(req) end,
-    CheckTrackConflicts = function(req) return CheckTrackConflicts(req) end,
+    FindTimelineCaptions = function() return FindTimelineCaptions() end,
     BatchApplyStyle = function(req) return BatchApplyStyle(req) end,
     GeneratePreview = function(req) return GeneratePreview(req) end,
     OpenPresetEdit = function(req) return OpenPresetEdit(req) end,
@@ -3448,6 +3772,13 @@ function StartServer()
                 quitServer = true
             end
         end
+        -- Same ~2x/sec: finish an export nobody is polling (app closed).
+        if pref_tick % 10 == 0 then
+            local watched, watch_err = pcall(export_watchdog)
+            if not watched then
+                print("[CaptionCentre Server] export watchdog: " .. tostring(watch_err))
+            end
+        end
 
         if not quitServer and bmd.fileexists(REQUEST_FILE) then
             local req = read_request(REQUEST_FILE)
@@ -3476,6 +3807,13 @@ function StartServer()
         if not quitServer then
             bmd.wait(0.05)
         end
+    end
+
+    -- Nobody will collect a running export once this loop is gone (and a
+    -- reload starts with fresh state): stop it and put the project back.
+    local abandoned, abandon_err = pcall(abandon_export)
+    if not abandoned then
+        print("[CaptionCentre Server] Could not restore after the audio export: " .. tostring(abandon_err))
     end
 
     -- Leaving the loop (Stop takeover or Exit): clear the handshake keys so a

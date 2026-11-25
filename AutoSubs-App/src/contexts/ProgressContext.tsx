@@ -76,8 +76,23 @@ interface ProgressContextType {
    * "is some step active right now" flickers off in between.
    */
   isRunActive: boolean;
+  /**
+   * The run reached its end (transcription finished). False after a failed or
+   * cancelled run, and while no run has happened: steps that completed on their
+   * own (a model download) do not make a run complete.
+   */
+  isRunComplete: boolean;
   livePreviewSegments: DraftSubtitle[];
   clearProgressSteps: () => void;
+  /**
+   * Start a run: clears the previous one and starts accepting the backend's
+   * progress events. Backend events that arrive outside a run (the first-run
+   * model download uses the same `ensure_models` command and events) are
+   * ignored, so they cannot fill the stepper with a run that never happened.
+   */
+  beginRun: () => void;
+  /** Stop accepting backend progress events. Call when the run ends, however it ends. */
+  endRun: () => void;
   completeAllProgressSteps: () => void;
   cancelAllProgressSteps: () => void;
   updateProgressStep: (event: { progress: number; type?: string; label?: string }) => void;
@@ -159,6 +174,8 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
   const settingsRef = useRef<ProgressSettings>(defaultSettings());
   const unlistenersRef = useRef<Array<() => void>>([]);
   const listenersSetupRef = useRef(false);
+  /** Backend events count only between beginRun() and endRun(). */
+  const runOpenRef = useRef(false);
 
   const updateProgressStep = useCallback((event: { progress: number; type?: string; label?: string }) => {
     const id = stepIdFromEvent(event.label, event.type);
@@ -190,6 +207,15 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
     setRunCancelled(false);
   }, []);
 
+  const beginRun = useCallback(() => {
+    clearProgressSteps();
+    runOpenRef.current = true;
+  }, [clearProgressSteps]);
+
+  const endRun = useCallback(() => {
+    runOpenRef.current = false;
+  }, []);
+
   const completeAllProgressSteps = useCallback(() => {
     setRunComplete(true);
     setStepMap((prev) => {
@@ -218,10 +244,12 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
 
     const setup = async () => {
       const unlistenProgress = await listen<{ progress: number; type?: string; label?: string }>('labeled-progress', (event) => {
+        if (!runOpenRef.current) return;
         updateProgressStep(event.payload);
       });
 
       const unlistenSegment = await listen<{ index: number; segment: Subtitle; stage: SegmentStage }>('segment-updated', (event) => {
+        if (!runOpenRef.current) return;
         const { index, segment, stage } = event.payload;
         setLivePreviewSegments((prev) => {
           const updated = [...prev];
@@ -238,10 +266,12 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
       });
 
       const unlistenSpeakers = await listen<{ count: number }>('speakers-identified', (event) => {
+        if (!runOpenRef.current) return;
         setSpeakerCount(event.payload?.count ?? null);
       });
 
       const unlistenComplete = await listen('transcription-complete', () => {
+        if (!runOpenRef.current) return;
         completeAllProgressSteps();
       });
 
@@ -322,8 +352,11 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
     <ProgressContext.Provider value={{
       processingSteps,
       isRunActive,
+      isRunComplete: runComplete,
       livePreviewSegments,
       clearProgressSteps,
+      beginRun,
+      endRun,
       completeAllProgressSteps,
       cancelAllProgressSteps,
       updateProgressStep,

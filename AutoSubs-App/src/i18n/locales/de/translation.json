@@ -76,6 +76,10 @@
     "exportAsTxt": "Als TXT exportieren",
     "exportAsJson": "Als JSON exportieren",
     "exportFailed": "Exportdatei konnte nicht gespeichert werden.",
+    "exportFailedHint": "Prüfe, ob der Ordner noch existiert und du dort speichern darfst, oder wähle einen anderen Ordner wie Dokumente.",
+    "exportSaved": "{{fileName}} gespeichert",
+    "openFolder": "Ordner öffnen",
+    "openFolderFailed": "Der Ordner konnte nicht geöffnet werden.",
     "fileDialog": {
       "subtitleFiles": "Untertiteldateien"
     },
@@ -176,7 +180,11 @@
       },
       "countSelected": "{{count}} Spuren ausgewählt",
       "noneSelected": "Keine Spuren ausgewählt",
-      "createTrack": "Keine Timeline gefunden"
+      "createTrack": "Keine Timeline gefunden",
+      "notConnected": {
+        "title": "DaVinci Resolve ist nicht verbunden",
+        "howTo": "Starten Sie in DaVinci Resolve Workspace → Scripts → CaptionCentre."
+      }
     },
     "fileDrop": {
       "aria": "Audio-Datei hier ablegen oder klicken zum Auswählen",
@@ -475,7 +483,14 @@
       "caseMatch": "Groß-/Kleinschreibung beachten",
       "wholeWord": "Ganzes Wort",
       "replaceAll": "Alle ersetzen",
-      "replaceWithPlaceholder": "Ersetzen durch..."
+      "replaceWithPlaceholder": "Ersetzen durch...",
+      "replaceAllCount_one": "{{count}} Treffer ersetzen",
+      "replaceAllCount_other": "{{count}} Treffer ersetzen",
+      "replacedCount_one": "{{count}} Treffer ersetzt",
+      "replacedCount_other": "{{count}} Treffer ersetzt",
+      "undo": "Rückgängig",
+      "replaceUndone": "Ersetzung rückgängig gemacht",
+      "undoUnavailable": "Rückgängig nicht möglich: Die Untertitel wurden inzwischen geändert."
     },
     "addToTimeline": "Zur Timeline senden",
     "loading": "Untertitel werden geladen...",
@@ -552,6 +567,18 @@
       }
     }
   },
+  "resolveScriptInstall": {
+    "title": "CaptionCentre konnte sein Skript nicht zu DaVinci Resolve hinzufügen",
+    "body": "Ohne dieses Skript fehlt Workspace > Scripts > CaptionCentre in Resolve oder ist veraltet, und die App kann sich nicht mit deiner Timeline verbinden.",
+    "reason": "Grund:",
+    "whatToTry": "Was du versuchen kannst:",
+    "tryAntivirus": "Prüfe, ob dein Virenschutz oder die Windows-Sicherheit (überwachter Ordnerzugriff) CaptionCentre blockiert.",
+    "tryPermissions": "Stelle sicher, dass dein Windows-Konto in diesem Ordner Dateien speichern darf:",
+    "tryRestart": "Schließe CaptionCentre und öffne es erneut, oder klicke auf „Erneut versuchen“.",
+    "retry": "Erneut versuchen",
+    "retrying": "Wird versucht…",
+    "dismiss": "Schließen"
+  },
   "theme": {
     "toggle": "Theme umschalten"
   },
@@ -605,7 +632,13 @@
     "sentAgain": "Gesendet · Erneut senden",
     "title": "Ausgabe-Einstellungen",
     "batchStyle": {
-      "applyAll": "Timeline-Stile ändern",
+      "applyAll": "Untertitel auf der Timeline neu gestalten",
+      "applyAllHint": "Den gewählten Stil erneut auf die Untertitel anwenden, die schon auf der Timeline liegen",
+      "confirmTitle": "Untertitel auf der Timeline neu gestalten?",
+      "confirmBodyPreset": "Dadurch wird der Stil „{{style}}“ auf jeden Untertitel angewendet, den CaptionCentre aus diesem Transkript platziert hat. Jede Änderung, die du in Resolve von Hand an einer Einstellung dieses Stils vorgenommen hast (etwa Schrift, Farbe, Größe oder Position), wird ersetzt. Auch die Sprecherfarben werden erneut angewendet.",
+      "confirmBodyTemplate": "Dein gewählter Stil „{{style}}“ ist eine Resolve-Vorlage. Daher werden nur die Sprecherfarben der Untertitel erneut angewendet, die CaptionCentre aus diesem Transkript platziert hat. Alles andere bleibt unverändert. Um die Vorlage zu wechseln, sende die Untertitel erneut an die Timeline.",
+      "confirmScope": "Es werden alle Videospuren der aktuellen Timeline geprüft, nicht nur die Ausgabespur. Text und Timing der Untertitel bleiben unverändert.",
+      "confirmAction": "Neu gestalten",
       "updating": "Stile werden aktualisiert...",
       "success": "{{count}} Untertitelclips aktualisiert",
       "noMatches": "Keine passenden CaptionCentre-Clips gefunden",
@@ -618,8 +651,13 @@
       "blockedHint": "Einige Untertitel wurden blockiert. 'Add to New Track' als Ausgabespur wählen.",
       "skippedHint": "Einige Untertitel liegen außerhalb der Timeline und wurden übersprungen."
     },
-    "conflict": {
-      "hasConflicts": "Diese Spur hat konfliktierende Clips. Untertitel könnten mit vorhandenem Inhalt überlappen."
+    "removePrevious": {
+      "title": "Vorherige Untertitel entfernen?",
+      "body": "Diese Timeline hat bereits Untertitel auf {{tracks}}.",
+      "trackCount_one": "{{track}} ({{count}} Untertitel)",
+      "trackCount_other": "{{track}} ({{count}} Untertitel)",
+      "checkbox": "Vorhandene Untertitel entfernen",
+      "send": "Senden"
     },
     "preset": {
       "new": "Neue Voreinstellung",
@@ -670,8 +708,22 @@
     "speakerCount_other": "{{count}} Sprecher"
   },
   "errorDialog": {
+    "exportFailed": "Audio-Export fehlgeschlagen",
+    "transcriptionFailed": "Transkription fehlgeschlagen",
+    "technicalDetails": "Technische Details",
+    "hint": {
+      "gpu": "Deiner Grafikkarte ist der Speicher ausgegangen oder sie hatte einen Fehler. Wähle ein kleineres Modell oder schalte „GPU-Beschleunigung“ in den Einstellungen aus und versuche es erneut.",
+      "download": "Ein Modell konnte nicht heruntergeladen werden. Prüfe deine Internetverbindung und versuche es erneut.",
+      "audioExport": "CaptionCentre konnte den Ton nicht aus DaVinci Resolve holen. Prüfe, ob Resolve mit deiner Timeline geöffnet ist und CaptionCentre als verbunden angezeigt wird, und versuche es erneut.",
+      "fileRead": "CaptionCentre konnte den Ton in dieser Datei nicht lesen. Versuche eine andere Datei oder wandle sie zuerst in ein gängiges Format wie MP3, WAV oder MP4 um.",
+      "unknown": "Etwas ist schiefgelaufen. Versuche es erneut. Wenn es weiterhin passiert, klicke auf „Copy Logs & Report“, um uns die Details zu senden."
+    },
     "addToTimelineFailed": "Untertitel konnten nicht zur Timeline hinzugefügt werden",
     "clipsBlocked": "Untertitel konnten nicht auf der Ausgabespur platziert werden. 'Add to New Track' wählen.",
-    "reformatFailed": "Formatfehler"
+    "reformatFailed": "Formatfehler",
+    "resolveNotConnected": {
+      "title": "DaVinci Resolve ist nicht verbunden",
+      "message": "Öffnen Sie Projekt und Timeline in DaVinci Resolve und starten Sie dann Workspace → Scripts → CaptionCentre. Oder stellen Sie die Quelle auf „Datei“ um."
+    }
   }
 }

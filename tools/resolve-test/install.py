@@ -4,7 +4,9 @@
     python -I tools/resolve-test/install.py remove   # uninstall
 
 Adds Workspace > Scripts > CaptionCentre Test - Test Project, which opens a
-project with the test-media clips on their own timelines. (The caption
+project with the test-media clips on their own timelines, and
+CaptionCentre Test - Clear Captions, which removes CaptionCentre's captions
+(and the empty tracks they leave) from that project's open timeline. (The caption
 template build script opens its own "CaptionCentre Template Build" project.)
 """
 import os
@@ -39,9 +41,10 @@ def main():
     for file_name, (project, timelines) in SCRIPTS.items():
         dest = os.path.join(UTILITY, file_name)
         if remove:
-            if os.path.exists(dest):
-                os.remove(dest)
-                print("removed", dest)
+            for path in (dest, os.path.join(UTILITY, "CaptionCentre Test - Clear Captions.lua")):
+                if os.path.exists(path):
+                    os.remove(path)
+                    print("removed", path)
             continue
         entries = ", ".join("{ name = %s, path = %s }" % (lua_string(name), lua_string(os.path.join(MEDIA, clip)))
                             for name, clip in timelines)
@@ -50,6 +53,13 @@ def main():
         with open(dest, "w", encoding="utf-8", newline="\n") as f:
             f.write(script)
         print("installed", dest)
+
+        # Companion: clears CaptionCentre's captions from the same project's open timeline.
+        clear_dest = os.path.join(UTILITY, "CaptionCentre Test - Clear Captions.lua")
+        clear = open(os.path.join(HERE, "clear_captions.lua"), encoding="utf-8").read()
+        with open(clear_dest, "w", encoding="utf-8", newline="\n") as f:
+            f.write(clear.replace("[[__CC_PROJECT_NAME__]]", lua_string(project)))
+        print("installed", clear_dest)
 
 
 if __name__ == "__main__":

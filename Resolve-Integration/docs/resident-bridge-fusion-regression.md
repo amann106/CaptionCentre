@@ -1,5 +1,13 @@
 # Resident bridge loop breaks Fusion (3.10.0 regression) — investigation & fix plan
 
+> **Historical record.** This investigation was written against upstream AutoSubs 3.10.0, so
+> it still uses the upstream names (`AutoSubs.lua`, `AutoSubs.scriptlib`, `AutoSubs_*` Lua
+> globals, `Global.AutoSubsBridge`, `request.lua`). In CaptionCentre these are
+> `CaptionCentre.lua`, `CaptionCentre_*`, `Global.CaptionCentreBridge` and a line-based
+> `request.txt` / `ack.txt` / `response.txt` mailbox (see the
+> [Resolve-Integration README](../README.md)). The conclusion still holds: never run the
+> bridge loop through `fusion:Execute`, only from Workspace > Scripts > CaptionCentre.
+
 Status: **resolved by Fix 1** (scriptlib abandoned). Fixes 2 and 3 were not
 pursued. See §0 for the outcome; the rest is kept as the investigation record.
 

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { Template, TimelineInfo } from '@/types';
-import { getTimelineInfo, getTemplates, cancelExport, addSubtitlesToTimeline, ResolveApiError } from '@/api/resolve-api';
+import { getTimelineInfo, getTemplates, cancelExport, addSubtitlesToTimeline, ResolveApiError, isResolveOfflineError, type CaptionMode } from '@/api/resolve-api';
 import i18n from '@/i18n';
 import { useIntegration } from '@/contexts/IntegrationContext';
 import { useSettingsStore } from '@/stores/settings-store';
@@ -9,6 +9,11 @@ import { validateExportedAudioFile } from '@/utils/file-utils';
 
 interface ResolveContextType {
   timelineInfo: TimelineInfo;
+  /**
+   * The CaptionCentre script in Resolve answered the last request, even if no
+   * timeline is open. False until the first answer and after Resolve goes away.
+   */
+  isResolveConnected: boolean;
   templates: Template[];
   templatesLoading: boolean;
   templatesLoaded: boolean;
@@ -19,7 +24,11 @@ interface ResolveContextType {
   refresh: () => Promise<void>;
   /** Loads the project's Fusion title templates; `force` bypasses the cache. */
   refreshTemplates: (options?: { force?: boolean }) => Promise<Template[]>;
-  pushToTimeline: (filename?: string, selectedTemplate?: string, selectedOutputTrack?: string, presetSettings?: Record<string, unknown>) => Promise<void>;
+  /**
+   * `captionMode` is the answer to "Remove the previous captions?"
+   * ("remove" / "keep"); null when the timeline had no captions.
+   */
+  pushToTimeline: (filename?: string, selectedTemplate?: string, selectedOutputTrack?: string, presetSettings?: Record<string, unknown>, captionMode?: CaptionMode) => Promise<void>;
   getSourceAudio: (audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]) => Promise<{ path: string, offset: number } | null>;
   setIsExporting: (isExporting: boolean) => void;
   setExportProgress: (progress: number) => void;
@@ -57,6 +66,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
   const { selectedIntegration } = useIntegration();
   const exportRange = useSettingsStore((s) => s.exportRange);
   const [timelineInfo, setTimelineInfo] = useState<TimelineInfo>(EMPTY_TIMELINE_INFO);
+  const [isResolveConnected, setIsResolveConnected] = useState(false);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   /** Project the cached `templates` were read from, or null when unloaded. */
@@ -72,16 +82,16 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
     try {
       const newTimelineInfo = await getTimelineInfo();
       setTimelineInfo(newTimelineInfo);
+      setIsResolveConnected(true);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
+      if (errorMessage.includes('No timeline detected')) {
+        // The bridge answered; Resolve just has no timeline open.
+        setIsResolveConnected(true);
+      }
       // Resolve offline — fail silently during background polling. Matches both
       // raw reqwest strings and the friendly message from resolve_bridge.
-      if (
-        errorMessage.includes('Connection refused') ||
-        errorMessage.includes('tcp connect error') ||
-        errorMessage.includes('DaVinci Resolve is not running') ||
-        errorMessage.includes('CaptionCentre bridge is unavailable')
-      ) {
+      if (isResolveOfflineError(error)) {
         return;
       }
       throw error;
@@ -122,6 +132,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
 
     if (selectedIntegration !== "davinci") {
       setTimelineInfo(EMPTY_TIMELINE_INFO);
+      setIsResolveConnected(false);
       setTemplates([]);
       setTemplatesLoading(false);
       setTemplatesKey(null);
@@ -158,6 +169,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
         if (!cancelled) {
           offlineStrikes = 0;
           setTimelineInfo(info);
+          setIsResolveConnected(true);
         }
       } catch (error) {
         if (cancelled) return;
@@ -166,15 +178,12 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
           // The bridge answered; Resolve just has no timeline open.
           offlineStrikes = 0;
           setTimelineInfo(EMPTY_TIMELINE_INFO);
-        } else if (
-          errorMessage.includes('DaVinci Resolve is not running') ||
-          errorMessage.includes('CaptionCentre bridge is unavailable') ||
-          errorMessage.includes('Connection refused') ||
-          errorMessage.includes('tcp connect error')
-        ) {
+          setIsResolveConnected(true);
+        } else if (isResolveOfflineError(error)) {
           offlineStrikes++;
           if (!connectedRef.current || offlineStrikes >= 2) {
             setTimelineInfo(EMPTY_TIMELINE_INFO);
+            setIsResolveConnected(false);
           }
         }
       } finally {
@@ -210,13 +219,14 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
     selectedTemplate?: string,
     selectedOutputTrack?: string,
     presetSettings?: Record<string, unknown>,
+    captionMode: CaptionMode = null,
   ) {
     // If parameters are not provided, use defaults
     const finalFilename = filename || '';
     const finalTemplate = selectedTemplate || 'Subtitle';
     const finalTrack = selectedOutputTrack || '1';
 
-    const response = await addSubtitlesToTimeline(finalFilename, finalTemplate, finalTrack, null, presetSettings);
+    const response = await addSubtitlesToTimeline(finalFilename, finalTemplate, finalTrack, captionMode, presetSettings);
 
     // Surface a language-aware font swap (done server-side in the Lua macro
     // server) so the user knows why their caption font changed.
@@ -386,6 +396,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
   return (
     <ResolveContext.Provider value={{
       timelineInfo,
+      isResolveConnected,
       templates,
       templatesLoading,
       templatesLoaded,

@@ -76,6 +76,10 @@
     "exportAsTxt": "Exportar como TXT",
     "exportAsJson": "Exportar como JSON",
     "exportFailed": "No se pudo guardar el archivo exportado.",
+    "exportFailedHint": "Comprueba que la carpeta todavía existe y que puedes guardar en ella, o elige otra carpeta, como Documentos.",
+    "exportSaved": "{{fileName}} guardado",
+    "openFolder": "Abrir carpeta",
+    "openFolderFailed": "No se pudo abrir la carpeta.",
     "fileDialog": {
       "subtitleFiles": "Archivos de subtítulos"
     },
@@ -176,7 +180,11 @@
       },
       "countSelected": "{{count}} pistas seleccionadas",
       "noneSelected": "Ninguna pista seleccionada",
-      "createTrack": "No se encontró línea de tiempo"
+      "createTrack": "No se encontró línea de tiempo",
+      "notConnected": {
+        "title": "DaVinci Resolve no está conectado",
+        "howTo": "En DaVinci Resolve, ejecuta Workspace → Scripts → CaptionCentre."
+      }
     },
     "fileDrop": {
       "aria": "Suelta un archivo de audio aquí o haz clic para seleccionar",
@@ -475,7 +483,14 @@
       "caseMatch": "Coincidir mayúsculas/minúsculas",
       "wholeWord": "Palabra completa",
       "replaceAll": "Reemplazar todo",
-      "replaceWithPlaceholder": "Reemplazar con..."
+      "replaceWithPlaceholder": "Reemplazar con...",
+      "replaceAllCount_one": "Reemplazar {{count}} coincidencia",
+      "replaceAllCount_other": "Reemplazar {{count}} coincidencias",
+      "replacedCount_one": "Se reemplazó {{count}} coincidencia",
+      "replacedCount_other": "Se reemplazaron {{count}} coincidencias",
+      "undo": "Deshacer",
+      "replaceUndone": "Reemplazo deshecho",
+      "undoUnavailable": "No se puede deshacer: los subtítulos han cambiado desde entonces."
     },
     "addToTimeline": "Enviar a la línea de tiempo",
     "loading": "Cargando subtítulos...",
@@ -552,6 +567,18 @@
       }
     }
   },
+  "resolveScriptInstall": {
+    "title": "CaptionCentre no pudo añadir su script a DaVinci Resolve",
+    "body": "Sin este script, Workspace > Scripts > CaptionCentre puede faltar o estar desactualizado en Resolve, y la aplicación no puede conectarse a tu línea de tiempo.",
+    "reason": "Motivo:",
+    "whatToTry": "Qué puedes probar:",
+    "tryAntivirus": "Comprueba que tu antivirus o Seguridad de Windows (acceso controlado a carpetas) no esté bloqueando CaptionCentre.",
+    "tryPermissions": "Asegúrate de que tu cuenta de Windows pueda guardar archivos en esta carpeta:",
+    "tryRestart": "Cierra CaptionCentre y vuelve a abrirlo, o pulsa Reintentar.",
+    "retry": "Reintentar",
+    "retrying": "Intentando…",
+    "dismiss": "Cerrar"
+  },
   "theme": {
     "toggle": "Cambiar tema"
   },
@@ -605,7 +632,13 @@
     "sentAgain": "Enviado · Enviar de nuevo",
     "title": "Ajustes de salida",
     "batchStyle": {
-      "applyAll": "Actualizar estilos",
+      "applyAll": "Reaplicar estilo a los subtítulos de la línea de tiempo",
+      "applyAllHint": "Vuelve a aplicar el estilo seleccionado a los subtítulos que ya están en la línea de tiempo",
+      "confirmTitle": "¿Reaplicar el estilo a los subtítulos de la línea de tiempo?",
+      "confirmBodyPreset": "Se aplicará el estilo «{{style}}» a cada subtítulo que CaptionCentre colocó a partir de esta transcripción. Cualquier cambio que hayas hecho a mano en Resolve en un ajuste que controla este estilo (como la fuente, el color, el tamaño o la posición) se sustituirá. También se vuelven a aplicar los colores de los hablantes.",
+      "confirmBodyTemplate": "El estilo seleccionado, «{{style}}», es una plantilla de Resolve, así que solo se vuelven a aplicar los colores de los hablantes a los subtítulos que CaptionCentre colocó a partir de esta transcripción. Todo lo demás se queda igual. Para cambiar de plantilla, envía de nuevo los subtítulos a la línea de tiempo.",
+      "confirmScope": "Se revisan todas las pistas de vídeo de la línea de tiempo actual, no solo la pista de salida. El texto y los tiempos de los subtítulos no cambian.",
+      "confirmAction": "Reaplicar estilo",
       "updating": "Actualizando estilos...",
       "success": "Se actualizaron {{count}} clips",
       "noMatches": "No se encontraron clips de CaptionCentre",
@@ -618,8 +651,13 @@
       "blockedHint": "Algunos subtítulos fueron bloqueados. Prueba 'Add to New Track' como pista de salida.",
       "skippedHint": "Algunos subtítulos quedan fuera de la línea de tiempo y se omitieron."
     },
-    "conflict": {
-      "hasConflicts": "Esta pista tiene clips en conflicto. Los subtítulos pueden superponerse con el contenido existente."
+    "removePrevious": {
+      "title": "¿Quitar los subtítulos anteriores?",
+      "body": "Esta línea de tiempo ya tiene subtítulos en {{tracks}}.",
+      "trackCount_one": "{{track}} ({{count}} subtítulo)",
+      "trackCount_other": "{{track}} ({{count}} subtítulos)",
+      "checkbox": "Quitar los subtítulos existentes",
+      "send": "Enviar"
     },
     "preset": {
       "new": "Nuevo preajuste",
@@ -670,8 +708,22 @@
     "speakerCount_other": "{{count}} hablantes"
   },
   "errorDialog": {
+    "exportFailed": "Falló la exportación del audio",
+    "transcriptionFailed": "Falló la transcripción",
+    "technicalDetails": "Detalles técnicos",
+    "hint": {
+      "gpu": "Tu tarjeta gráfica se quedó sin memoria o tuvo un error. Elige un modelo más pequeño o desactiva «Aceleración por GPU» en Ajustes y vuelve a intentarlo.",
+      "download": "No se pudo descargar un modelo. Comprueba tu conexión a Internet y vuelve a intentarlo.",
+      "audioExport": "CaptionCentre no pudo obtener el audio de DaVinci Resolve. Comprueba que Resolve está abierto con tu línea de tiempo y que CaptionCentre aparece como conectado, y vuelve a intentarlo.",
+      "fileRead": "CaptionCentre no pudo leer el audio de este archivo. Prueba con otro archivo o conviértelo antes a un formato común como MP3, WAV o MP4.",
+      "unknown": "Algo salió mal. Vuelve a intentarlo y, si sigue ocurriendo, haz clic en «Copy Logs & Report» para enviarnos los detalles."
+    },
     "addToTimelineFailed": "No se pudieron añadir los subtítulos a la línea de tiempo",
     "clipsBlocked": "No se pudieron colocar los subtítulos en la pista de salida. Prueba 'Add to New Track'.",
-    "reformatFailed": "Error al reformatear"
+    "reformatFailed": "Error al reformatear",
+    "resolveNotConnected": {
+      "title": "DaVinci Resolve no está conectado",
+      "message": "Abre tu proyecto y la línea de tiempo en DaVinci Resolve y ejecuta Workspace → Scripts → CaptionCentre. O cambia la fuente a «Archivo»."
+    }
   }
 }

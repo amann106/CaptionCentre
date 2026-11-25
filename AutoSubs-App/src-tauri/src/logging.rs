@@ -166,6 +166,29 @@ fn cleanup_old_logs(log_dir: &Path) {
     }
 }
 
+/// Earlier builds wrote logs to `<log dir>\logs\` (a doubled folder). Move any
+/// log files from that nested folder up into the real log folder, so they are
+/// still found by "logs/" and cleaned up by the retention rule, then remove the
+/// nested folder if it is empty. A file that already exists in the real log
+/// folder is left where it is.
+fn move_legacy_nested_logs(log_dir: &Path) {
+    let nested = log_dir.join("logs");
+    let Ok(entries) = fs::read_dir(&nested) else { return };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name() else { continue };
+        let target = log_dir.join(name);
+        if !target.exists() {
+            let _ = fs::rename(&path, &target);
+        }
+    }
+    // Fails (and is ignored) when the nested folder still has files in it.
+    let _ = fs::remove_dir(&nested);
+}
+
 fn ensure_dir(path: &Path) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -173,11 +196,19 @@ fn ensure_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The folder that holds the app's log files.
+///
+/// `app_log_dir()` already ends in `logs` (on Windows it is
+/// `%LOCALAPPDATA%\<identifier>\logs`), so it is used as is. Only the fallback
+/// folders (app data, app cache, temp) get a `logs` subfolder added. Pushing
+/// `logs` onto `app_log_dir()` produced the doubled `...\logs\logs\` folder.
 fn resolve_log_dir<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
     let pr = app.path();
+    if let Ok(dir) = pr.app_log_dir() {
+        return dir;
+    }
     let mut dir = pr
-        .app_log_dir()
-        .or_else(|_| pr.app_data_dir())
+        .app_data_dir()
         .or_else(|_| pr.app_cache_dir())
         .unwrap_or_else(|_| std::env::temp_dir());
     dir.push("logs");
@@ -201,6 +232,7 @@ pub fn init_logging<R: Runtime>(app: &AppHandle<R>) {
 
     let log_dir = resolve_log_dir(app);
     let _ = fs::create_dir_all(&log_dir);
+    move_legacy_nested_logs(&log_dir);
     cleanup_old_logs(&log_dir);
 
     let log_dir_redacted = redact_paths(&log_dir.to_string_lossy());

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlertTriangle, ChevronLeft } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,6 @@ import { SpeakerChips } from "@/components/subtitles/speaker-chips";
 import { CaptionStyleSection } from "@/components/captions/caption-style-section";
 import type { CaptionPresetActions } from "@/components/captions/use-caption-presets";
 import type { ResolveTemplatesState } from "@/components/captions/use-resolve-templates";
-import type { ConflictInfo } from "@/api/resolve-api";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { OutputSection } from "@/stores/output-panel-store";
 import { cn } from "@/lib/utils";
@@ -31,7 +30,6 @@ interface OutputSheetProps {
   onFocusHandled: () => void;
   onBack: () => void;
   outputTracks: TimelineInfo["outputTracks"];
-  conflictInfo: ConflictInfo | null;
   speakers: Speaker[];
   onSpeakerChange: (index: number, speaker: Speaker) => void;
   captionStyle: CaptionStyle;
@@ -53,7 +51,6 @@ export function OutputSheet({
   onFocusHandled,
   onBack,
   outputTracks,
-  conflictInfo,
   speakers,
   onSpeakerChange,
   captionStyle,
@@ -133,14 +130,6 @@ export function OutputSheet({
                     ))}
                   </SelectContent>
                 </Select>
-                {conflictInfo?.hasConflicts && (
-                  <div className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-500">
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                    <span className="pl-1">
-                      {t("captions.conflict.hasConflicts")}
-                    </span>
-                  </div>
-                )}
               </section>
             )}
 

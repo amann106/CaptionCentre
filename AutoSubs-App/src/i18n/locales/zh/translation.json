@@ -76,6 +76,10 @@
     "exportAsTxt": "导出为 TXT",
     "exportAsJson": "导出为 JSON",
     "exportFailed": "无法保存导出文件。",
+    "exportFailedHint": "请检查该文件夹是否仍然存在、能否保存到其中，或选择其他文件夹，例如“文档”。",
+    "exportSaved": "已保存 {{fileName}}",
+    "openFolder": "打开文件夹",
+    "openFolderFailed": "无法打开文件夹。",
     "fileDialog": {
       "subtitleFiles": "字幕文件"
     },
@@ -176,7 +180,11 @@
       },
       "countSelected": "已选择 {{count}} 个轨道",
       "noneSelected": "未选择轨道",
-      "createTrack": "未找到时间线"
+      "createTrack": "未找到时间线",
+      "notConnected": {
+        "title": "未连接 DaVinci Resolve",
+        "howTo": "请在 DaVinci Resolve 中运行 Workspace → Scripts → CaptionCentre。"
+      }
     },
     "fileDrop": {
       "aria": "将音频文件拖放到此处或点击选择",
@@ -474,7 +482,14 @@
       "caseMatch": "区分大小写",
       "wholeWord": "整词匹配",
       "replaceAll": "全部替换",
-      "replaceWithPlaceholder": "替换为..."
+      "replaceWithPlaceholder": "替换为...",
+      "replaceAllCount_one": "替换 {{count}} 处",
+      "replaceAllCount_other": "替换 {{count}} 处",
+      "replacedCount_one": "已替换 {{count}} 处",
+      "replacedCount_other": "已替换 {{count}} 处",
+      "undo": "撤销",
+      "replaceUndone": "已撤销替换",
+      "undoUnavailable": "无法撤销：字幕在此之后已被修改。"
     },
     "addToTimeline": "发送到时间线",
     "loading": "正在加载字幕...",
@@ -552,6 +567,18 @@
       }
     }
   },
+  "resolveScriptInstall": {
+    "title": "CaptionCentre 无法将其脚本添加到 DaVinci Resolve",
+    "body": "没有这个脚本，Resolve 中的 Workspace > Scripts > CaptionCentre 可能缺失或已过时，应用也无法连接到你的时间线。",
+    "reason": "原因：",
+    "whatToTry": "可以尝试：",
+    "tryAntivirus": "检查杀毒软件或 Windows 安全中心（受控制文件夹的访问）是否阻止了 CaptionCentre。",
+    "tryPermissions": "确认你的 Windows 账户可以在此文件夹中保存文件：",
+    "tryRestart": "关闭 CaptionCentre 后重新打开，或点击“重试”。",
+    "retry": "重试",
+    "retrying": "正在重试…",
+    "dismiss": "关闭"
+  },
   "theme": {
     "toggle": "切换主题"
   },
@@ -605,7 +632,13 @@
     "sentAgain": "已发送 · 再次发送",
     "title": "输出设置",
     "batchStyle": {
-      "applyAll": "更新时间线样式",
+      "applyAll": "为时间线上的字幕重新应用样式",
+      "applyAllHint": "将所选样式重新应用到时间线上已有的字幕",
+      "confirmTitle": "为时间线上已有的字幕重新应用样式？",
+      "confirmBodyPreset": "这会将样式“{{style}}”应用到 CaptionCentre 根据此转录放置的每条字幕。你在 Resolve 中对此样式所控制的设置（如字体、颜色、大小或位置）所做的手动修改都会被替换。说话人颜色也会重新应用。",
+      "confirmBodyTemplate": "所选样式“{{style}}”是 Resolve 模板，因此只会为 CaptionCentre 根据此转录放置的字幕重新应用说话人颜色，其他内容保持不变。要更换模板，请重新将字幕发送到时间线。",
+      "confirmScope": "会检查当前时间线的所有视频轨道，而不仅是输出轨道。字幕文本和时间不会改变。",
+      "confirmAction": "重新应用样式",
       "updating": "正在更新样式...",
       "success": "已更新 {{count}} 个字幕片段",
       "noMatches": "未找到匹配的 CaptionCentre 片段",
@@ -618,8 +651,13 @@
       "blockedHint": "部分字幕被阻止。请尝试将输出轨道设为“Add to New Track”。",
       "skippedHint": "超出时间线范围的字幕已被跳过。"
     },
-    "conflict": {
-      "hasConflicts": "该轨道存在冲突的剪辑。字幕可能与现有内容重叠。"
+    "removePrevious": {
+      "title": "删除之前的字幕吗？",
+      "body": "此时间线上已有字幕：{{tracks}}。",
+      "trackCount_one": "{{track}}（{{count}} 条字幕）",
+      "trackCount_other": "{{track}}（{{count}} 条字幕）",
+      "checkbox": "删除现有字幕",
+      "send": "发送"
     },
     "preset": {
       "new": "新建预设",
@@ -670,8 +708,22 @@
     "speakerCount_other": "{{count}} 位说话人"
   },
   "errorDialog": {
+    "exportFailed": "音频导出失败",
+    "transcriptionFailed": "转录失败",
+    "technicalDetails": "技术详情",
+    "hint": {
+      "gpu": "显卡内存不足或出现错误。请选择较小的模型，或在设置中关闭“GPU 加速”，然后重试。",
+      "download": "无法下载模型。请检查网络连接，然后重试。",
+      "audioExport": "CaptionCentre 无法从 DaVinci Resolve 获取音频。请确认 Resolve 已打开你的时间线，并且 CaptionCentre 显示为已连接，然后重试。",
+      "fileRead": "CaptionCentre 无法读取此文件中的音频。请尝试其他文件，或先将其转换为 MP3、WAV 或 MP4 等常见格式。",
+      "unknown": "出现了问题。请重试；如果问题仍然存在，请点击“Copy Logs & Report”将详细信息发送给我们。"
+    },
     "addToTimelineFailed": "无法将字幕添加到时间线",
     "clipsBlocked": "无法在输出轨道上放置字幕。请尝试“Add to New Track”。",
-    "reformatFailed": "重新排版失败"
+    "reformatFailed": "重新排版失败",
+    "resolveNotConnected": {
+      "title": "未连接 DaVinci Resolve",
+      "message": "请在 DaVinci Resolve 中打开项目和时间线，然后运行 Workspace → Scripts → CaptionCentre。或将来源切换为“文件输入”。"
+    }
   }
 }

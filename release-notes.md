@@ -1,18 +1,30 @@
-## What's New
-- Added word-timing refinement for Whisper: caption timings now snap to actual speech boundaries, reducing drift and overhang on word-level captions.
-- Added a Speech Detection toggle so you can turn off silence skipping when words are missed on band-limited audio like phone calls.
+# CaptionCentre 1.0.0
 
-## Improvements
-- Reorganized transcription options into Density and Advanced sections, and simplified the settings dialog.
-- Improved the app's look and feel on macOS: smoother window zoom, faster sidebar resizing, and window colors that follow your app theme.
-- Changed the default caption style to Chalkboard Bold.
-- Improved reliability of the downloaded models list, which could appear empty until you ran a transcription.
+Free, local AI subtitles for **DaVinci Resolve 21.2 on Windows**. No cloud, no subscription, no account, and no audio leaving your PC.
 
-## Bug Fixes
-- Fixed subtitles failing to reach the timeline in Resolve when the target video track was occupied, the most common Send failure on Resolve 21.
-- Fixed audio extraction failing on non-English installs of Resolve.
-- Fixed the Resolve connection dropping on Windows when the user folder name contains non-English characters.
-- Fixed the app crashing when transcribing long stretches of uninterrupted speech.
-- Fixed translation aborting when a single line failed; failed lines now keep their original text, and a clear error appears only if translation fails entirely.
-- Fixed imported SRT files with Windows line endings collapsing into a single caption.
-- Fixed words occasionally being dropped or collapsed when caption timings were refined.
+CaptionCentre is based on [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney, released under the MIT License.
+
+## Download
+
+Download **`CaptionCentre_1.0.0_x64-setup.exe`** below, under **Assets**, and run it.
+
+New to CaptionCentre? Read the **[install and use guide](https://github.com/amann106/CaptionCentre/blob/main/docs/install-guide.md)** for step-by-step instructions.
+
+## What's different from AutoSubs
+
+- **Works with DaVinci Resolve 21.2**, including the free version. Resolve 21.2 restricts what scripts can do; CaptionCentre is rebuilt to work within those restrictions.
+- **Windows only.** There is no macOS or Linux build.
+- **DaVinci Resolve only.** There is no Premiere Pro or After Effects support. CaptionCentre also runs on its own as a standalone app for audio and video files.
+- **No automatic updates.** CaptionCentre does not check for or install updates. To get a new version, download the new installer from this [Releases page](https://github.com/amann106/CaptionCentre/releases) and run it.
+- **Runs alongside AutoSubs.** CaptionCentre has its own name, install folder, settings and Resolve menu entry (**Workspace > Scripts > CaptionCentre**). Installing or uninstalling CaptionCentre does not affect an existing AutoSubs install.
+
+## Known limitations
+
+- **Unsigned installer.** Windows SmartScreen may show "Windows protected your PC". Click **More info**, then **Run anyway**. If Windows Smart App Control is on, Windows blocks the installer completely; the [install guide](https://github.com/amann106/CaptionCentre/blob/main/docs/install-guide.md#if-windows-blocks-the-installer-completely) explains the options.
+- **Graphics drivers required.** CaptionCentre needs up-to-date graphics drivers (it uses `vulkan-1.dll`, which graphics drivers install).
+- **First run downloads the speech model.** Whisper Large Turbo (about 1.6 GB) downloads once on first use.
+- **Run the Resolve menu entry each session.** Click **Workspace > Scripts > CaptionCentre** once each time you start Resolve, and after switching projects.
+
+## Reporting problems
+
+Open an issue at <https://github.com/amann106/CaptionCentre/issues>. In CaptionCentre's error window, click **Copy Logs & Report** and paste the copied log into the issue.

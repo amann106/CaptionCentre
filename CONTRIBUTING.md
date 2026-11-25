@@ -1,7 +1,7 @@
 
 # Contributing to CaptionCentre
 
-Thank you for considering contributing to CaptionCentre! <br>
+CaptionCentre is a Windows fork of [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney (MIT). Thank you for considering contributing to CaptionCentre! <br>
 I welcome contributions from everyone. I will try to review any pull requests as soon possible 😊
 
 ## Documentation
@@ -10,6 +10,7 @@ I welcome contributions from everyone. I will try to review any pull requests as
 - **[App README](AutoSubs-App/README.md)** - Technical architecture and code organization
 - **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
 - **[AGENTS.md](AGENTS.md)** - AI agent context with architecture gotchas and bridge details
+- **Test helpers** - `tools/resolve-test/` (opens test projects in Resolve), `tools/bridge-probe/` (probes what Resolve's script sandbox allows), `AutoSubs-App/tests/bridge_harness/` (runs the real launcher under LuaJIT with a mock Resolve)
 - **[Arch Linux](docs/arch-linux.md)** - Dependency mapping, Wayland compositing, and Resolve paths on Arch
 
 ## Dev Setup
@@ -25,13 +26,15 @@ I welcome contributions from everyone. I will try to review any pull requests as
    ```bash
    npm run setup-resolve
    ```
-   This generates a self-contained `AutoSubs (Dev).lua` launcher in your Resolve scripts folder, automatically detecting the correct path for your platform.
+   This generates a self-contained `CaptionCentre (Dev).lua` launcher in your Resolve Scripts folder, detecting the right path for your platform. Every Lua module under `src-tauri/resources/modules/` is embedded in the launcher, and the path of the mailbox folder is baked in.
 
-   The dev launcher points Resolve at your repo and starts the local server in dev mode (without opening the app window). Open it from Resolve via **Workspace → Scripts → AutoSubs (Dev)**.
+   Open it from Resolve via **Workspace → Scripts → CaptionCentre (Dev)**. This starts the Lua bridge in dev mode, without opening the app window. The app talks to the bridge through a folder of files, `%LOCALAPPDATA%\com.captioncentre.app\resolve-bridge` on Windows. (The installed app uses **Workspace → Scripts → CaptionCentre**.)
 
-   If you close the app window, the server stops — relaunch the script to restart it.
+   The bridge stays running after you close the app window. Run the script again to restart it.
 
-   Edits to the Lua under `src-tauri/resources/` (e.g. `modules/autosubs_core.lua`, the Resolve integration) take effect the next time you run the "AutoSubs (Dev)" script in Resolve — no rebuild or restart needed. Re-run `npm run setup-resolve` only if you move the repository.
+   Because the modules are embedded, edits to the Lua under `src-tauri/resources/` (for example `modules/autosubs_core.lua`) only take effect after you re-run `npm run setup-resolve` and then run "CaptionCentre (Dev)" again in Resolve. There is no need to rebuild the app.
+
+   Resolve's free edition has no external scripting, so there is no server to start from a terminal. The sandbox limits are explained in [AGENTS.md](AGENTS.md).
 
 4. Start the app in dev mode:
    ```bash
@@ -45,6 +48,8 @@ I welcome contributions from everyone. I will try to review any pull requests as
    ```
 
 ### Platform-Specific Build Commands
+
+CaptionCentre is a Windows fork, so `npm run build:win` is the build that is tested. The macOS and Linux commands are left over from upstream.
 
 The app uses platform-specific Cargo features for AI acceleration:
 
@@ -65,6 +70,9 @@ These are passed automatically by the npm scripts:
 | `npm run build:mac:x86_64` | Build for macOS Intel |
 | `npm run build:win` | Build for Windows |
 | `npm run build:linux` | Build for Linux |
+| `npm run setup-resolve` | Install the "CaptionCentre (Dev)" launcher in Resolve |
+| `npm run build-caption-template` | Rebuild the caption template (maintainers, see the Resolve integration README) |
+| `npm run notices` | Regenerate the third-party licence notices |
 
 ### Windows Prerequisites
 
@@ -79,15 +87,17 @@ In addition to the standard Tauri prerequisites, Windows builds require:
 2. **Vulkan SDK** — needed for GPU-accelerated transcription via Whisper:
    Download from [vulkan.lunarg.com](https://vulkan.lunarg.com/sdk/home#windows) and install. The installer sets `VULKAN_SDK` automatically.
 
-3. **Short Cargo target directory** — the Vulkan shader build generates deeply nested paths that exceed Windows' 260-character limit. Set a short output directory once as a user environment variable (no admin required):
+3. **Short Cargo target directory** — the Vulkan shader build generates deeply nested paths that exceed Windows' 260-character limit. The repo's `src-tauri/.cargo/config.toml` sets the target directory to `C:\t`, so make sure `C:\t` can be created. You can override it with the `CARGO_TARGET_DIR` environment variable.
+
+4. **Pinned dependencies** — ONNX Runtime, DirectML, the VC++ runtime copies and the ffmpeg sidecar are downloaded and checked against pinned SHA-256 values by a script. Run it once, from the repo root:
    ```powershell
-   [System.Environment]::SetEnvironmentVariable("CARGO_TARGET_DIR", "C:\cargo-target", "User")
+   powershell -ExecutionPolicy Bypass -File tools\fetch-windows-deps.ps1
    ```
-   Open a new terminal after running this for it to take effect.
+   Files land in `vendor-cache\`, which git ignores.
 
 Backend code lives under `AutoSubs-App/src-tauri/` (the folder keeps its upstream name). CaptionCentre is based on [AutoSubs](https://github.com/tmoroney/auto-subs); for a breakdown of the shared codebase, see the **[AutoSubs DeepWiki](https://deepwiki.com/tmoroney/auto-subs)**.
 
-For detailed information about the DaVinci Resolve integration (architecture, Lua server, Fusion macro system, and development workflow), see [Resolve-Integration/README.md](Resolve-Integration/README.md).
+For detailed information about the DaVinci Resolve integration (architecture, file mailbox bridge, Lua script, Fusion macro system, and development workflow), see [Resolve-Integration/README.md](Resolve-Integration/README.md).
 
 ---
 

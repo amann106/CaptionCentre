@@ -1,10 +1,10 @@
-# AutoSubs Animation System
+# CaptionCentre Animation System
 
-App-specific documentation for how the AutoSubs caption macro implements animations. This is
+App-specific documentation for how the CaptionCentre caption macro implements animations. This is
 **not** general Fusion knowledge — for reusable technique (keyframe handles, easing,
-BezierSpline format, macro control publishing) see the `davinci-resolve-fusion` skill's
-`references/animation.md` and `references/macro-authoring.md`. This file documents how
-AutoSubs wires those techniques together inside `autosubs-macro.setting`.
+BezierSpline format, macro control publishing) see the Fusion docs in
+`docs/resolve-reference/` at the repo root. This file documents how
+CaptionCentre wires those techniques together inside `autosubs-macro.setting`.
 
 ## Architecture
 
@@ -206,7 +206,7 @@ BounceEnabled = {
 Steps 1–2 are pure text edits in `autosubs-macro.setting`. Steps 3–4 require opening the
 macro in the Fusion page.
 
-## AutoSubs-specific defaults and pitfalls
+## CaptionCentre-specific defaults and pitfalls
 
 - **`0.08` is the default Size** — when disconnecting Size from animation, reset to `0.08`.
 - **Opacity default is `1`** — when disconnecting Opacity, reset to `1`.

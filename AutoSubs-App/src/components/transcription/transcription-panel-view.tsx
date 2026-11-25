@@ -54,6 +54,10 @@ export interface TranscriptionPanelViewProps {
   onStartNewTranscription: () => void | Promise<void>;
   onRefreshAudioTracks?: () => Promise<void>;
   isProcessing?: boolean;
+  /** The last run reached its end (not failed or cancelled). */
+  isRunComplete?: boolean;
+  /** The Resolve bridge answered the last poll (a timeline may still be missing). */
+  isResolveConnected?: boolean;
   selectedIntegration: Integration;
 }
 
@@ -82,6 +86,8 @@ export function TranscriptionPanelView({
   onStartNewTranscription,
   onRefreshAudioTracks,
   isProcessing,
+  isRunComplete = false,
+  isResolveConnected = false,
   selectedIntegration,
 }: TranscriptionPanelViewProps) {
   const { t, i18n } = useTranslation();
@@ -178,8 +184,11 @@ export function TranscriptionPanelView({
     (step) => step.isActive || step.isCompleted,
   );
   const showProcessing = isProcessing || hasProcessingSteps;
-  const hasCompletedRun =
-    !isProcessing && processingSteps.some((step) => step.isCompleted);
+  // Only a run that actually finished shows the completion card. Steps that
+  // completed on their own (a model download) or before a failure or cancel
+  // used to count too, which showed "No speech detected" for a run that never
+  // transcribed anything.
+  const hasCompletedRun = !isProcessing && isRunComplete;
 
   const startDisabled =
     isProcessing ||
@@ -268,6 +277,7 @@ export function TranscriptionPanelView({
                         <TimelineTrackSelector
                           inputTracks={inputTracks}
                           selectedIntegration={selectedIntegration}
+                          isResolveConnected={isResolveConnected}
                           onRefreshTracks={handleRefreshAudioTracks}
                           isRefreshingTracks={isRefreshingTracks}
                           className={cn(

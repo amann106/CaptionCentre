@@ -10,11 +10,12 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { useResolve } from "@/contexts/ResolveContext";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useErrorDialog } from "@/contexts/ErrorDialogContext";
-import { ResolveApiError } from "@/api/resolve-api";
+import { ResolveApiError, isResolveOfflineError } from "@/api/resolve-api";
 import type { TranscriptionOptions, EnsureModelsRequest, EnsureModelsResponse } from "@/types";
 import { getActiveCensorWords } from "@/censor/merge";
 import { TranscriptionPanelView } from "./transcription-panel-view";
 import { describeError } from "./utils";
+import { classifyTranscriptionFailure } from "@/utils/transcription-error";
 
 interface TranscriptionPanelProps {
   onViewSubtitles?: () => void;
@@ -89,6 +90,7 @@ export function TranscriptionPanel({
   const { modelsState, checkDownloadedModels } = useModels();
   const {
     timelineInfo,
+    isResolveConnected,
     refresh: refreshAudioTracks,
     cancelExport,
     isExporting,
@@ -111,7 +113,10 @@ export function TranscriptionPanel({
     selectedInputTracksByApp[selectedIntegration] || [];
   const {
     processingSteps,
+    isRunComplete,
     clearProgressSteps,
+    beginRun,
+    endRun,
     completeAllProgressSteps,
     cancelAllProgressSteps,
     updateProgressStep,
@@ -240,9 +245,22 @@ export function TranscriptionPanel({
     setFileInput,
   ]);
 
+  const showResolveNotConnected = () => {
+    showError({
+      title: tErr("errorDialog.resolveNotConnected.title", "DaVinci Resolve isn't connected"),
+      message: tErr(
+        "errorDialog.resolveNotConnected.message",
+        "Open your project and timeline in DaVinci Resolve, then run Workspace → Scripts → CaptionCentre. Or switch the source to File.",
+      ),
+    });
+  };
+
   const handleStartTranscription = async () => {
     if (effectiveMode === "timeline" && !timelineInfo.timelineId) {
+      // Resolve is not connected (or has no timeline open): say so instead of
+      // doing nothing.
       console.error("No timeline selected");
+      showResolveNotConnected();
       return;
     }
 
@@ -262,7 +280,7 @@ export function TranscriptionPanel({
 
     setIsProcessing(true);
     setTranscriptionProgress(0);
-    clearProgressSteps();
+    beginRun();
 
     setupEventListeners({
       targetLanguage,
@@ -300,6 +318,8 @@ export function TranscriptionPanel({
         // `getSourceAudio` returns null only on user-initiated cancellation.
         // Silently clean up without showing an error dialog.
         console.log("Audio source unavailable (cancelled or missing)");
+        // Close the run as cancelled so the stepper doesn't stay mid-flight.
+        cancelAllProgressSteps();
         return;
       }
 
@@ -370,6 +390,13 @@ export function TranscriptionPanel({
       // panel to a draft transcript that will never finish.
       cancelAllProgressSteps();
 
+      // The timeline audio export could not reach Resolve: the bridge script
+      // isn't running. Say that and how to fix it, not a generic failure.
+      if (isResolveOfflineError(error)) {
+        showResolveNotConnected();
+        return;
+      }
+
       // Distinguish export-stage failures (thrown by `getSourceAudio` via
       // `exportAudio`) from transcription-stage failures so the dialog title
       // accurately reflects where things went wrong.
@@ -381,9 +408,32 @@ export function TranscriptionPanel({
         ? tErr("errorDialog.exportFailed", "Audio export failed")
         : tErr("errorDialog.transcriptionFailed", "Transcription failed");
 
-      const { title, message, detail } = describeError(error, fallbackTitle);
-      showError({ title, message, detail });
+      // Lead with plain words and a next step; the engine's own text stays
+      // under "Technical details" and in the report.
+      const { title, message: rawMessage, detail: rawDetail } = describeError(
+        error,
+        fallbackTitle,
+      );
+      const classified = classifyTranscriptionFailure(
+        [rawMessage, rawDetail].filter(Boolean).join("\n"),
+        { isAudioExport: isExportFailure },
+      );
+      // On the Timeline source the unreadable file is the audio Resolve just
+      // exported, so the fix is on Resolve's side, not "pick another file".
+      const kind =
+        classified === "fileRead" && effectiveMode === "timeline"
+          ? "audioExport"
+          : classified;
+      const technical = [rawMessage, rawDetail && rawDetail !== rawMessage ? rawDetail : ""]
+        .filter(Boolean)
+        .join("\n\n");
+      showError({
+        title,
+        message: tErr(`errorDialog.hint.${kind}`),
+        detail: technical || undefined,
+      });
     } finally {
+      endRun();
       setIsProcessing(false);
       setTranscriptionProgress(0);
       setIsExporting(false);
@@ -459,6 +509,8 @@ export function TranscriptionPanel({
             onStartNewTranscription={handleStartNewTranscription}
             onRefreshAudioTracks={refreshAudioTracks}
             isProcessing={isProcessing}
+            isRunComplete={isRunComplete}
+            isResolveConnected={isResolveConnected}
             selectedIntegration={selectedIntegration}
           />
         </div>
