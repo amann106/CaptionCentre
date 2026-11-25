@@ -116,6 +116,47 @@ test("the offline build passes every check and replaces every UUID", () => {
   assert.deepEqual(caption.checkCaptionDrb(again.buffer, { ...options, templateVersion: "cc-test2" }), []);
 });
 
+test("the shipped .drb's caption comp parses as Lua and every script compiles", (t) => {
+  const luajit = caption.findLuajit();
+  if (!luajit) { t.skip("LuaJIT not found (set LUAJIT=<path to luajit.exe>)"); return; }
+  const version = fs.readFileSync(path.join(here, "..", "src-tauri", "resources", "modules", "caption_template_version.lua"), "utf8")
+    .match(/"([^"]+)"/)![1];
+  assert.deepEqual(caption.checkCaptionDrb(shipped, { settingText, ...names, templateVersion: version, luajit }), []);
+});
+
+test("the setting check catches a ]] inside a [[ ]] script", () => {
+  assert.deepEqual(caption.checkSettingLongStrings(settingText), []);
+  const broken = "{ Tools = ordered() { A = Op { CustomData = { S = [[\n return t[u[1]][1]\n ]], } } } }";
+  assert.equal(caption.checkSettingLongStrings(broken).length, 1);
+});
+
+test("the Lua check fails a comp whose script string was cut by ]]", (t) => {
+  const luajit = caption.findLuajit();
+  if (!luajit) { t.skip("LuaJIT not found (set LUAJIT=<path to luajit.exe>)"); return; }
+  // What compactLua made of the broken macro: the rest of the script became code.
+  const cut = '{ CaptionCentre = MacroOperator { CustomData = { F = "return function() return k[s[1"[1] end ]], }, '
+    + 'Tools = ordered() { Template = TextPlus { } } }, MediaOut1 = MediaOut { } } \x00';
+  const problems = caption.checkCaptionLua(cut, { toolName: "CaptionCentre", luajit });
+  assert.ok(problems.some((p: string) => p.includes("not valid Lua")), problems.join("; "));
+  // A script that parses as a string but not as Lua is reported by its path.
+  const bad = '{ CaptionCentre = MacroOperator { CustomData = { F = "return function(\\n end" }, '
+    + 'Tools = ordered() { Template = TextPlus { } } }, MediaOut1 = MediaOut { } } \x00';
+  assert.ok(caption.checkCaptionLua(bad, { toolName: "CaptionCentre", luajit })
+    .some((p: string) => p.startsWith("script CaptionCentre.CustomData.F does not compile")));
+  // A comp without the Text+ tool.
+  const noText = '{ CaptionCentre = MacroOperator { CustomData = { F = "return 1\\n" } }, MediaOut1 = MediaOut { } } \x00';
+  assert.ok(caption.checkCaptionLua(noText, { toolName: "CaptionCentre", luajit })
+    .some((p: string) => p.includes('"CaptionCentre/Template" TextPlus')));
+});
+
+test("checkCaptionDrb rejects the .drb whose macro was cut by ]] (cc-2026-11-26b)", (t) => {
+  const luajit = caption.findLuajit();
+  if (!luajit) { t.skip("LuaJIT not found (set LUAJIT=<path to luajit.exe>)"); return; }
+  const broken = fs.readFileSync(path.join(here, "fixtures", "caption-bin-cut-macro.drb"));
+  const problems = caption.checkCaptionDrb(broken, { ...names, templateVersion: "cc-2026-11-26b", luajit });
+  assert.ok(problems.some((p: string) => p.includes("not valid Lua")), problems.join("; "));
+});
+
 test("checkCaptionDrb reports a wrong version stamp", () => {
   const options = { settingText, ...names, templateVersion: "cc-a" };
   const built = caption.buildCaptionDrb(shipped, options);

@@ -494,9 +494,13 @@
 						for index in pairs(keyframes) do table.insert(starts, index) end
 						table.sort(starts)
 						for k = 2, #starts do
+							-- No closing double bracket may appear in this script: it would end
+							-- the long string that holds it.
 							local holdIndex = starts[k] - 1
-							if holdIndex > starts[k - 1] then
-								keyframes[holdIndex] = { keyframes[starts[k - 1]][1], Flags = { StepIn = true } }
+							local prevIndex = starts[k - 1]
+							if holdIndex > prevIndex then
+								local prevDelay = keyframes[prevIndex][1]
+								keyframes[holdIndex] = { prevDelay, Flags = { StepIn = true } }
 							end
 						end
 						return keyframes

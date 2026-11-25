@@ -16,6 +16,11 @@
 // settings) is kept byte for byte.
 
 import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { spawnSync } from 'child_process';
+import { fileURLToPath } from 'url';
 import {
   readZip, writeZip, mapHexBlobs, decodeFieldsBlob, encodeFieldsBlob,
   parseCompositionBA, serializeCompositionBA, itemNameFromFields, setItemNameInFields,
@@ -466,8 +471,8 @@ export function inspectCaptionDrb(buffer) {
  * Checks a built caption .drb against what the CaptionCentre server and the
  * build expect. Returns a list of problems (empty when it is good).
  */
-export function checkCaptionDrb(buffer, { settingText, binName, displayName, toolName, templateVersion }) {
-  const problems = [];
+export function checkCaptionDrb(buffer, { settingText, binName, displayName, toolName, templateVersion, luajit }) {
+  const problems = settingText ? checkSettingLongStrings(settingText) : [];
   let info;
   try { info = inspectCaptionDrb(buffer); } catch (err) { return [`not a readable .drb: ${err.message}`]; }
   const clipName = `${displayName} ${templateVersion}`;
@@ -484,9 +489,10 @@ export function checkCaptionDrb(buffer, { settingText, binName, displayName, too
   if (!mediaOut || !/Input\s*=\s*Input\s*\{\s*SourceOp\s*=\s*"Template",\s*Source\s*=\s*"Output"/.test(mediaOut.text)) {
     problems.push('MediaOut1 is missing or not fed by Template.Output');
   }
-  if (!entries.some((e) => e.name === 'Template') && !/\bTemplate\s*=\s*TextPlus\s*\{/.test(clip.tools ?? '')) {
-    problems.push('the comp has no "Template" Text+ tool');
-  }
+  const root = entries.find((e) => e.name === toolName);
+  if (!root) problems.push(`the comp tool list has no "${toolName}" tool`);
+  if (!/\bTemplate\s*=\s*TextPlus\s*\{/.test(root?.text ?? '')) problems.push(`the "${toolName}" macro has no "Template" Text+ tool`);
+  if (clip.tools) problems.push(...checkCaptionLua(clip.tools, { toolName, luajit }));
   if (settingText) {
     const want = settingTools(settingText).filter((e) => e.name !== 'MediaOut1');
     const got = entries.filter((e) => e.name !== 'MediaOut1');
@@ -501,4 +507,84 @@ export function checkCaptionDrb(buffer, { settingText, binName, displayName, too
   }
   if (info.projectName && /autosubs/i.test(info.projectName)) problems.push(`project name is "${info.projectName}"`);
   return problems;
+}
+
+// ---------------------------------------------------------------------------
+// Lua checks (a comp that is not valid Lua loads in Fusion as an empty comp,
+// with no error until something looks for its tools)
+
+/**
+ * Problems with the long strings of a .setting. A `]]` inside a `[[ ... ]]`
+ * script ends the string early, so every long string must be followed by
+ * `,` or `}` (it is always a table field value in a .setting).
+ */
+export function checkSettingLongStrings(settingText) {
+  const problems = [];
+  let items;
+  try { items = luaItems(settingText); } catch (err) { return [`the .setting does not lex: ${err.message}`]; }
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i].kind !== 'long') continue;
+    let j = i + 1;
+    while (j < items.length && (items[j].kind === 'ws' || items[j].kind === 'comment')) j += 1;
+    const next = items[j];
+    if (!next || next.kind !== 'code' || (next.text !== ',' && next.text !== '}')) {
+      const line = settingText.slice(0, items[i].end).split('\n').length;
+      problems.push(`autosubs-macro.setting line ${line}: a [[ ]] string ends early (a "]]" inside the script?)`);
+    }
+  }
+  return problems;
+}
+
+const DEFAULT_LUAJIT = path.join(os.homedir(), 'tools-src', 'LuaJIT', 'src', 'luajit.exe');
+const LUA_CHECKER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check-caption-lua.lua');
+
+/** The LuaJIT used for the Lua checks: $LUAJIT, else the default path, else null. */
+export function findLuajit() {
+  for (const p of [process.env.LUAJIT, DEFAULT_LUAJIT]) if (p && fs.existsSync(p)) return p;
+  return null;
+}
+
+let warnedNoLuajit = false;
+
+/**
+ * Parses a comp's tools text as Lua (as Fusion does) with LuaJIT, checks the
+ * tool list holds `toolName` (MacroOperator), Template (TextPlus) and
+ * MediaOut1 (MediaOut), and compiles every script string. Without a LuaJIT
+ * (none found, or `luajit: false`) it is skipped with a warning.
+ */
+export function checkCaptionLua(toolsText, { toolName, luajit } = {}) {
+  const exe = luajit === undefined ? findLuajit() : luajit;
+  if (!exe) {
+    if (!warnedNoLuajit) {
+      warnedNoLuajit = true;
+      console.warn('! LuaJIT not found (set LUAJIT=<path to luajit.exe>): SKIPPED the Lua parse of the caption comp and its scripts');
+    }
+    return [];
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-lua-check-'));
+  try {
+    const file = path.join(dir, 'tools.txt');
+    fs.writeFileSync(file, Buffer.from(toolsText, 'latin1'));
+    const run = spawnSync(exe, [LUA_CHECKER, file], { encoding: 'latin1' });
+    if (run.error || run.status !== 0) {
+      return [`the Lua check could not run (${exe}): ${run.error?.message ?? run.stderr.trim()}`];
+    }
+    const problems = [];
+    const tools = new Map();
+    let scripts = 0;
+    for (const line of run.stdout.split(/\r?\n/).filter(Boolean)) {
+      const [kind, ...rest] = line.split(' ');
+      if (kind === 'PARSE') return [`the comp tools are not valid Lua (Fusion would load an empty comp): ${rest.join(' ')}`];
+      if (kind === 'TOOL') tools.set(rest[0], rest[1]);
+      else if (kind === 'SCRIPT') scripts += 1;
+      else if (kind === 'BAD') problems.push(`script ${rest[0]} does not compile: ${rest.slice(1).join(' ')}`);
+    }
+    for (const [name, type] of [[toolName, 'MacroOperator'], [`${toolName}/Template`, 'TextPlus'], ['MediaOut1', 'MediaOut']]) {
+      if (tools.get(name) !== type) problems.push(`the comp has no "${name}" ${type} tool (Lua parse found: ${[...tools.keys()].join(', ') || 'none'})`);
+    }
+    if (scripts === 0) problems.push('the Lua check found no script strings in the comp');
+    return problems;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
