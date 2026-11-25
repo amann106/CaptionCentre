@@ -165,7 +165,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
       if (cancelled || inFlight) return;
       inFlight = true;
       try {
-        const info = await getTimelineInfo();
+        const info = await getTimelineInfo({ backgroundPoll: true });
         if (!cancelled) {
           offlineStrikes = 0;
           setTimelineInfo(info);

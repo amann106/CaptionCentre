@@ -54,6 +54,13 @@ pub(crate) const RESOLVE_OFFLINE_MESSAGE: &str = "DaVinci Resolve is not running
      Open DaVinci Resolve and run Workspace → Scripts → CaptionCentre \
      (once per Resolve session).";
 
+/// Returned instead of `RESOLVE_OFFLINE_MESSAGE` when the bridge answered
+/// recently but did not pick up this request within `MAX_BUSY_WAIT`: Resolve
+/// is running but its UI thread (which every Lua `fusion:` call goes through)
+/// is tied up. The frontend shows it as-is and must not treat it as offline.
+pub(crate) const RESOLVE_BUSY_MESSAGE: &str = "DaVinci Resolve is busy and didn't answer. \
+     Wait until Resolve has finished what it is doing, then try again.";
+
 pub(crate) const APP_DATA_DIR_NAME: &str = "com.captioncentre.app";
 pub(crate) const REQUEST_FILE: &str = "request.txt";
 pub(crate) const ACK_FILE: &str = "ack.txt";
@@ -86,6 +93,36 @@ const BUSY_ACK_MAX_AGE_MS: u64 = 120_000;
 /// mid-handler, so extending without a ceiling would mask a dead bridge.
 const MAX_BUSY_WAIT: Duration = Duration::from_secs(60);
 
+/// A missed ack counts as "busy", not "offline", when the bridge proved it
+/// was alive (acked or answered one of our requests) within this window.
+const RECENTLY_ALIVE_MS: u64 = 10 * 60 * 1000;
+
+/// How long a request waits for its ack before giving up. `Short` keeps the
+/// plain `ACK_TIMEOUT` offline verdict (the background timeline poll and the
+/// app's own bounded probes, so they never hold `REQUEST_LOCK` for long);
+/// `BusyAware` waits up to `MAX_BUSY_WAIT` when the bridge was alive recently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AckPatience {
+    Short,
+    BusyAware,
+}
+
+/// Unix millis of the last ack or response received from the Lua loop; 0
+/// means never in this app run.
+static LAST_ALIVE_MS: AtomicU64 = AtomicU64::new(0);
+
+fn mark_bridge_alive() {
+    LAST_ALIVE_MS.store(unix_millis(), Ordering::Relaxed);
+}
+
+/// Whether a request whose ack deadline just passed should keep waiting as
+/// "Resolve is busy" instead of failing as "bridge offline".
+fn should_wait_busy(patience: AckPatience, last_alive_ms: u64, now_ms: u64) -> bool {
+    patience == AckPatience::BusyAware
+        && last_alive_ms != 0
+        && now_ms.saturating_sub(last_alive_ms) <= RECENTLY_ALIVE_MS
+}
+
 /// Serialises mailbox requests: only one request file exists at a time.
 static REQUEST_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -102,6 +139,10 @@ static EXPORT_MAY_BE_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub struct ResolveBridgeArgs {
     /// Arbitrary JSON object to send as the request body.
     pub payload: serde_json::Value,
+    /// True for the frontend's background timeline poll: it keeps the short
+    /// ack timeout so it never holds the request lock while Resolve is busy.
+    #[serde(default, rename = "backgroundPoll")]
+    pub background_poll: bool,
     /// Optional override of the default request timeout (seconds). Defaults
     /// to 180 seconds because `ExportAudio` etc. can stall Resolve's
     /// scripting API for many seconds before returning.
@@ -385,6 +426,7 @@ fn remove_with_retry(path: &Path) {
 pub async fn send_resolve_payload(
     payload: serde_json::Value,
     timeout: Duration,
+    patience: AckPatience,
 ) -> Result<String, String> {
     let _guard = REQUEST_LOCK.lock().await;
 
@@ -394,7 +436,7 @@ pub async fn send_resolve_payload(
         // Resolve started the export.
         EXPORT_MAY_BE_ACTIVE.store(true, Ordering::SeqCst);
     }
-    let result = send_locked(payload, timeout).await;
+    let result = send_locked(payload, timeout, patience).await;
     if let Some(active) = export_activity_after(&func, &result) {
         EXPORT_MAY_BE_ACTIVE.store(active, Ordering::SeqCst);
     }
@@ -431,7 +473,11 @@ pub fn export_may_be_active() -> bool {
 /// Resolve never keeps the app from exiting; if it does not get through, the
 /// Lua side restores by itself once the render ends.
 pub async fn cancel_export_before_exit() {
-    let request = send_resolve_payload(json!({"func": "CancelExport"}), Duration::from_secs(4));
+    let request = send_resolve_payload(
+        json!({"func": "CancelExport"}),
+        Duration::from_secs(4),
+        AckPatience::Short,
+    );
     match tokio::time::timeout(Duration::from_secs(5), request).await {
         Ok(Ok(body)) => tracing::info!(response = %clip_for_log(&body), "cancelled the audio export before exit"),
         Ok(Err(e)) => tracing::warn!(error = %clip_for_log(&e), "could not cancel the audio export before exit"),
@@ -439,7 +485,11 @@ pub async fn cancel_export_before_exit() {
     }
 }
 
-async fn send_locked(mut payload: serde_json::Value, timeout: Duration) -> Result<String, String> {
+async fn send_locked(
+    mut payload: serde_json::Value,
+    timeout: Duration,
+    patience: AckPatience,
+) -> Result<String, String> {
     let dir = mailbox_dir()?;
     fs::create_dir_all(&dir)
         .map_err(|e| format!("could not create mailbox directory {}: {}", dir.display(), e))?;
@@ -463,7 +513,7 @@ async fn send_locked(mut payload: serde_json::Value, timeout: Duration) -> Resul
     fs::rename(&tmp_path, &request_path)
         .map_err(|e| format!("could not publish mailbox request: {}", e))?;
 
-    let result = wait_for_response(&dir, &id, timeout).await;
+    let result = wait_for_response(&dir, &id, timeout, patience).await;
     remove_with_retry(&request_path);
     result
 }
@@ -478,7 +528,12 @@ pub fn clear_stale_request() {
     }
 }
 
-async fn wait_for_response(dir: &Path, id: &str, timeout: Duration) -> Result<String, String> {
+async fn wait_for_response(
+    dir: &Path,
+    id: &str,
+    timeout: Duration,
+    patience: AckPatience,
+) -> Result<String, String> {
     let ack_path = dir.join(ACK_FILE);
     let response_path = dir.join(RESPONSE_FILE);
 
@@ -486,11 +541,14 @@ async fn wait_for_response(dir: &Path, id: &str, timeout: Duration) -> Result<St
     let busy_cap = Instant::now() + MAX_BUSY_WAIT;
     let mut ack_deadline = Instant::now() + ACK_TIMEOUT;
     let mut acked = false;
+    // Set once the ack deadline passed on a bridge that was alive recently.
+    let mut busy_waiting = false;
 
     loop {
         let response = read_message(&response_path).filter(|m| m.kind == "CCRESP");
         if let Some(resp) = response.as_ref().filter(|m| m.id == id) {
             if let Some(body) = decode_response_body(&resp.body) {
+                mark_bridge_alive();
                 return Ok(body);
             }
         }
@@ -498,10 +556,15 @@ async fn wait_for_response(dir: &Path, id: &str, timeout: Duration) -> Result<St
             let ack = read_message(&ack_path).filter(|m| m.kind == "CCACK");
             if ack.as_ref().is_some_and(|m| m.id == id) {
                 acked = true;
+                mark_bridge_alive();
+                if busy_waiting {
+                    tracing::info!("resolve bridge: Resolve picked the request up after a busy wait");
+                }
             } else if request_in_flight(ack.as_ref(), response.as_ref(), id) {
                 // The loop is busy inside an earlier handler; our request is
-                // next in line. Keep waiting, but never past busy_cap.
-                ack_deadline = (Instant::now() + BUSY_HOLD).min(busy_cap);
+                // next in line. Keep waiting, but never past busy_cap (and
+                // never shorten a busy wait already granted).
+                ack_deadline = ack_deadline.max((Instant::now() + BUSY_HOLD).min(busy_cap));
             }
         }
 
@@ -515,7 +578,25 @@ async fn wait_for_response(dir: &Path, id: &str, timeout: Duration) -> Result<St
             ));
         }
         if !acked && now >= ack_deadline {
-            return Err(RESOLVE_OFFLINE_MESSAGE.to_string());
+            if busy_waiting {
+                tracing::warn!(
+                    waited_secs = MAX_BUSY_WAIT.as_secs(),
+                    "resolve bridge: Resolve stayed busy and never picked the request up; giving up"
+                );
+                return Err(RESOLVE_BUSY_MESSAGE.to_string());
+            }
+            if should_wait_busy(patience, LAST_ALIVE_MS.load(Ordering::Relaxed), unix_millis()) {
+                // Resolve answered recently, so it is running; its UI thread
+                // is just tied up. Keep waiting up to MAX_BUSY_WAIT in total.
+                busy_waiting = true;
+                ack_deadline = busy_cap;
+                tracing::warn!(
+                    max_wait_secs = MAX_BUSY_WAIT.as_secs(),
+                    "resolve bridge: no ack yet but the bridge was alive recently; waiting for a busy Resolve"
+                );
+            } else {
+                return Err(RESOLVE_OFFLINE_MESSAGE.to_string());
+            }
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }
@@ -528,8 +609,13 @@ async fn wait_for_response(dir: &Path, id: &str, timeout: Duration) -> Result<St
 pub async fn resolve_bridge(args: ResolveBridgeArgs) -> Result<String, String> {
     let timeout = Duration::from_secs(args.timeout_secs.unwrap_or(180));
     let func = request_func(&args.payload);
-    let result = send_resolve_payload(args.payload, timeout).await;
-    log_bridge_outcome(&func, &result);
+    let patience = if args.background_poll {
+        AckPatience::Short
+    } else {
+        AckPatience::BusyAware
+    };
+    let result = send_resolve_payload(args.payload, timeout, patience).await;
+    log_bridge_outcome(&func, args.background_poll, &result);
     result
 }
 
@@ -592,13 +678,13 @@ fn response_error(body: &str) -> Option<String> {
 /// * errors a Lua handler reported in its response body (for example
 ///   AddSubtitles' "Template not found"): `Ok` with an `error` field.
 ///
-/// The one thing not logged is "bridge offline" for GetTimelineInfo: the
-/// frontend polls with it every few seconds while Resolve is disconnected, so
-/// logging it would fill the log with the same line.
-fn log_bridge_outcome(func: &str, result: &Result<String, String>) {
+/// The one thing not logged is "bridge offline" for the background timeline
+/// poll: the frontend polls every few seconds while Resolve is disconnected,
+/// so logging it would fill the log with the same line.
+fn log_bridge_outcome(func: &str, background_poll: bool, result: &Result<String, String>) {
     match result {
         Err(e) => {
-            if func == "GetTimelineInfo" && e == RESOLVE_OFFLINE_MESSAGE {
+            if background_poll && e == RESOLVE_OFFLINE_MESSAGE {
                 tracing::trace!(func, "resolve bridge: offline (timeline poll)");
             } else {
                 tracing::warn!(func, error = %clip_for_log(e), "resolve bridge request failed");
@@ -615,7 +701,7 @@ fn log_bridge_outcome(func: &str, result: &Result<String, String>) {
 /// Queries the Resolve server for its version. Returns `None` if the server
 /// is reachable but does not report a version.
 pub async fn resolve_server_version() -> Result<Option<String>, String> {
-    let body = send_resolve_payload(json!({"func": "GetVersion"}), Duration::from_secs(2)).await?;
+    let body = send_resolve_payload(json!({"func": "GetVersion"}), Duration::from_secs(2), AckPatience::Short).await?;
     let parsed: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| format!("invalid JSON from Resolve server: {}", e))?;
     Ok(parsed
@@ -628,7 +714,7 @@ pub async fn resolve_server_version() -> Result<Option<String>, String> {
 /// launcher. The server writes its response before it reloads, so this
 /// returns as soon as the request completes.
 pub async fn reload_resolve_server() -> Result<(), String> {
-    send_resolve_payload(json!({"func": "ReloadServer"}), Duration::from_secs(3)).await?;
+    send_resolve_payload(json!({"func": "ReloadServer"}), Duration::from_secs(3), AckPatience::Short).await?;
     Ok(())
 }
 
@@ -806,6 +892,33 @@ mod tests {
         // ...and accepted once complete.
         fs::write(&path, resp("12", &["{\"a\":", "1}"])).unwrap();
         assert_eq!(read_message(&path).unwrap().body, "{\"a\":1}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missed_ack_is_busy_only_for_a_recently_alive_bridge() {
+        let now = 1_000_000_000_000u64;
+        // Alive a minute ago, no ack: the busy wait is chosen.
+        assert!(should_wait_busy(AckPatience::BusyAware, now - 60_000, now));
+        // Never alive in this run: offline after the short ack timeout.
+        assert!(!should_wait_busy(AckPatience::BusyAware, 0, now));
+        // Alive too long ago: offline.
+        assert!(!should_wait_busy(AckPatience::BusyAware, now - RECENTLY_ALIVE_MS - 1, now));
+        // The background poll always keeps the short path.
+        assert!(!should_wait_busy(AckPatience::Short, now - 60_000, now));
+    }
+
+    #[tokio::test]
+    async fn unacked_short_request_is_offline_after_ack_timeout() {
+        let dir = std::env::temp_dir().join(format!("cc-bridge-offline-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // Short patience: the offline verdict never depends on LAST_ALIVE_MS,
+        // which other tests in this process may set.
+        let start = Instant::now();
+        let result = wait_for_response(&dir, "1", Duration::from_secs(30), AckPatience::Short).await;
+        let waited = start.elapsed();
+        assert_eq!(result.unwrap_err(), RESOLVE_OFFLINE_MESSAGE);
+        assert!(waited >= ACK_TIMEOUT && waited < ACK_TIMEOUT + Duration::from_secs(2));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

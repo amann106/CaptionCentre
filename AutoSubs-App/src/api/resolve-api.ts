@@ -26,7 +26,9 @@ export class ResolveApiError extends Error {
  * True when a bridge call failed because the CaptionCentre script is not
  * running in Resolve (the mailbox request was never picked up). The text is
  * `RESOLVE_OFFLINE_MESSAGE` in src-tauri/src/resolve_bridge.rs; the other two
- * cover the old HTTP bridge's errors.
+ * cover the old HTTP bridge's errors. `RESOLVE_BUSY_MESSAGE` ("DaVinci
+ * Resolve is busy and didn't answer…", Resolve alive but its UI thread tied
+ * up) deliberately does not match: it is shown as-is, not as "disconnected".
  */
 export function isResolveOfflineError(error: unknown): boolean {
   const message =
@@ -87,9 +89,12 @@ function throwIfError(data: any, fallbackFunc?: string): void {
 async function callResolve(
   payload: Record<string, unknown>,
   timeoutSecs?: number,
+  backgroundPoll = false,
 ): Promise<any> {
+  // backgroundPoll keeps the bridge's short 2 s ack timeout (no busy wait),
+  // so the periodic poll never holds the request lock while Resolve is busy.
   const invokePromise = invoke<string>('resolve_bridge', {
-    args: { payload, timeoutSecs },
+    args: { payload, timeoutSecs, backgroundPoll },
   });
 
   let text: string;
@@ -145,8 +150,8 @@ export async function jumpToTime(seconds: number) {
   return callResolve({ func: 'JumpToTime', seconds });
 }
 
-export async function getTimelineInfo() {
-  const data = await callResolve({ func: 'GetTimelineInfo' });
+export async function getTimelineInfo({ backgroundPoll = false }: { backgroundPoll?: boolean } = {}) {
+  const data = await callResolve({ func: 'GetTimelineInfo' }, undefined, backgroundPoll);
   if (!data.timelineId) {
     throw new Error('No timeline detected in Resolve.');
   }
