@@ -52,7 +52,7 @@ For step-by-step instructions with more detail (including what to do if Windows 
 3. On the left side of the CaptionCentre window, set **Source** to **Timeline** and tick the audio track with the speech. Choose the **Language** (and **Translate** if you want the subtitles in another language) and the **Model**.
 4. Click **Generate**. When the work finishes, the subtitles appear in the **Subtitles** list on the right.
 5. Check and correct the subtitles. Choose the output track and caption style on the line above the **Send to Timeline** button, then click **Send to Timeline**.
-6. If the timeline already has captions, CaptionCentre asks **"Remove the previous captions?"**. Leave **Remove existing captions** ticked to replace the old captions, or untick it to keep them, then click **Send**.
+6. If the timeline already has captions, CaptionCentre asks **"Remove the previous captions?"**. Tick **Remove existing captions** to replace the old captions, or leave it unticked to keep them (the new captions then go on the next free track), then click **Send**.
 
 Run **Workspace → Scripts → CaptionCentre** once each time you start Resolve, and again after switching projects.
 
