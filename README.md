@@ -1,13 +1,35 @@
 # CaptionCentre
 
-Free, local AI subtitles for **DaVinci Resolve 21.2 on Windows**. No cloud, no subscription, no account, and no audio leaving your PC.
+Free, local AI subtitles for **DaVinci Resolve 21.2 on Windows**. No subscription, no account, and no audio leaving your PC.
 
-- 🎙️ **Speech to subtitles:** turns your timeline audio (or any audio or video file) into accurate, timestamped subtitles. Pick from several AI models, from fast and lightweight to maximum accuracy.
-- 👥 **Speaker labels:** detects who is speaking and labels each speaker, so you can give each person their own caption style.
-- 🌍 **Many languages:** transcribe or translate almost any language, all processed on your own machine.
-- ✨ **Animated captions:** sends word-by-word animated captions, or any Text+ title from your media pool, straight onto your Resolve timeline.
+> **CaptionCentre is a fork of [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney (MIT licence).** It adapts AutoSubs for DaVinci Resolve 21.2 on Windows, with minor improvements. All the core features (transcription, the AI models, speaker labels and caption templates) are AutoSubs' work.
+
+- **Speech to subtitles:** turns your timeline audio (or any audio or video file) into timestamped subtitles. Pick from several AI models, from fast and lightweight to maximum accuracy.
+- **Speaker labels:** detects who is speaking and labels each speaker, so each person can have their own caption style.
+- **Many languages:** transcribe almost any language on your own PC, and translate the subtitles into other languages.
+- **Animated captions:** sends word-by-word animated captions, or any Text+ title from your media pool, straight onto your Resolve timeline.
 
 CaptionCentre also runs on its own as a standalone app, without Resolve.
+
+**Privacy:** speech recognition runs entirely on your PC, and no audio is uploaded. Two things do use the internet: the AI models are downloaded from Hugging Face the first time you use them, and translating into a language marked with a cloud icon sends the subtitle text (not the audio) to Google Translate.
+
+## Platform
+
+CaptionCentre is **Windows only** (64-bit Windows 10 or Windows 11) and needs **DaVinci Resolve 21.2** (the free version is fine).
+
+**macOS and Linux are not supported, and no macOS or Linux builds are provided.** The macOS packaging files (`Mac-Package/`) and some macOS-specific code are still in this repository because they came from AutoSubs, but CaptionCentre does not maintain or test them. If you use a Mac, use the official [AutoSubs](https://github.com/tmoroney/auto-subs) instead.
+
+## What's different from AutoSubs
+
+- **Works with DaVinci Resolve 21.2's scripting changes**, including the free version: the connection to Resolve was rebuilt for Resolve's new scripting restrictions, and the caption template was fixed so it builds and works in 21.2.
+- **Asks before replacing captions.** When you send captions to a timeline that already has captions, CaptionCentre offers to remove the previous captions first.
+- **Leaves Resolve as it found it.** After exporting audio from your timeline, CaptionCentre restores Resolve's render settings, track states, In/Out marks and page.
+- **Replace all with Undo** in the subtitle search, and **clearer, plain-English error messages** (with the technical details still available).
+- **Installs alongside AutoSubs.** CaptionCentre has its own name, install folder, settings and Resolve menu entry, so installing or removing CaptionCentre does not affect an existing AutoSubs install.
+- **Removed:** the automatic updater, Premiere Pro and After Effects support, and the donate and promotional screens.
+- **The installer is not code-signed**, so Windows may warn about it (see [Install](#install)).
+
+Known problems found while testing on Resolve 21.2 are listed in **[Known issues](docs/known-issues.md)**. Changes for each version are in the **[release notes](release-notes.md)**.
 
 ---
 
@@ -18,24 +40,29 @@ Get the latest Windows installer from the **[Releases page](https://github.com/a
 ## Install
 
 1. Download the `.exe` installer from the [Releases page](https://github.com/amann106/CaptionCentre/releases).
-2. Run it. Windows SmartScreen may show **"Windows protected your PC"** because the installer is new and not yet widely downloaded. Click **More info**, then **Run anyway**.
-3. Follow the installer. When it finishes, CaptionCentre is ready to use from Resolve.
+2. Run the installer. Windows SmartScreen may show **"Windows protected your PC"** because the installer is not code-signed. Click **More info**, then **Run anyway**.
+3. Follow the installer. The installer also adds **CaptionCentre** to Resolve's **Workspace → Scripts** menu.
+
+For step-by-step instructions with more detail (including what to do if Windows blocks the installer completely), read the **[install and use guide](docs/install-guide.md)**.
 
 ## Use it in DaVinci Resolve
 
-1. Open DaVinci Resolve and your project.
-2. In the top menu, choose **Workspace → Scripts → CaptionCentre**. This connects Resolve to the app and opens CaptionCentre.
-3. Pick your timeline audio, model and language, then click **Transcribe**.
-4. Check the subtitles and speakers, choose a caption style, and send them to your timeline.
+1. Open DaVinci Resolve, then open your project and a timeline.
+2. In Resolve's top menu, choose **Workspace → Scripts → CaptionCentre**. This connects Resolve to CaptionCentre and opens the CaptionCentre window.
+3. On the left side of the CaptionCentre window, set **Source** to **Timeline** and tick the audio track with the speech. Choose the **Language** (and **Translate** if you want the subtitles in another language) and the **Model**.
+4. Click **Generate**. When the work finishes, the subtitles appear in the **Subtitles** list on the right.
+5. Check and correct the subtitles. Choose the output track and caption style on the line above the **Send to Timeline** button, then click **Send to Timeline**.
+6. If the timeline already has captions, CaptionCentre asks **"Remove the previous captions?"**. Leave **Remove existing captions** ticked to replace the old captions, or untick it to keep them, then click **Send**.
 
-Run **Workspace → Scripts → CaptionCentre** once each time you start Resolve.
+Run **Workspace → Scripts → CaptionCentre** once each time you start Resolve, and again after switching projects.
 
 ## Use it on its own
 
-1. Open CaptionCentre from the Start menu and select an audio or video file.
-2. Pick your model and language or translation options.
-3. Click **Transcribe**, then edit speakers and subtitles as needed.
-4. Export as SRT or text, or copy to the clipboard.
+1. Open CaptionCentre from the Start menu. If the mode menu at the top left shows **DaVinci Resolve**, switch it to **Standalone**.
+2. Set **Source** to **File**, then drop an audio or video file onto the box or click the box to choose a file.
+3. Choose the **Language** (and **Translate** if needed) and the **Model**.
+4. Click **Generate**, then check the speakers and subtitles.
+5. Click **Export** and choose a format: **Subtitles (.srt)**, **SRT with speakers**, **SRT speaker colours**, **Transcript (.txt)** or **Raw JSON (.json)**.
 
 ### Command line
 
@@ -140,6 +167,9 @@ In addition to transcription models, CaptionCentre downloads a speaker diarizati
 
 ## Documentation
 
+- **[Install and use guide](docs/install-guide.md)** - Installing CaptionCentre and making captions in Resolve
+- **[Known issues](docs/known-issues.md)** - Problems found while testing on Resolve 21.2
+- **[Release notes](release-notes.md)** - What changed in each version
 - **[CLI Guide](CLI.md)** - Command-line interface reference
 - **[Contributing Guide](CONTRIBUTING.md)** - Development setup and contribution workflow
 - **[App README](AutoSubs-App/README.md)** - Technical architecture and code organization
@@ -157,7 +187,7 @@ While MMS supports over a thousand languages, word-level alignment relies on rom
 
 ## Credits
 
-Based on [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney (MIT licence). See [LICENSE](LICENSE).
+CaptionCentre is a fork of [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney (MIT licence); the core features are AutoSubs' work. See [LICENSE](LICENSE).
 
 CaptionCentre is also built on these open-source projects:
 
