@@ -24,6 +24,7 @@ New to CaptionCentre? Read the **[install and use guide](https://github.com/aman
 - **Graphics drivers required.** CaptionCentre needs up-to-date graphics drivers (it uses `vulkan-1.dll`, which graphics drivers install).
 - **First run downloads the speech model.** Whisper Large Turbo (about 1.6 GB) downloads once on first use.
 - **Run the Resolve menu entry each session.** Click **Workspace > Scripts > CaptionCentre** once each time you start Resolve, and after switching projects.
+- **Other known issues** (and workarounds) are listed in **[Known issues](https://github.com/amann106/CaptionCentre/blob/main/docs/known-issues.md)**.
 
 ## Reporting problems
 
