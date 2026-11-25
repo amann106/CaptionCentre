@@ -106,7 +106,7 @@ npm run dev             # starts the app in dev mode
 
 - **Lua**: Use `print()` — output appears in Resolve's Console (**Script → Console**)
 - **Bridge**: Check Rust backend logs for `resolve_bridge` requests; the mailbox dir is `<data_local_dir>/com.captioncentre.app/resolve-bridge` and holds `request.txt`, `ack.txt` and `response.txt`
-- **Sandbox probes**: `tools/bridge-probe/` lists what Resolve's script state still allows; `AutoSubs-App/tests/bridge_harness/` runs the real launcher under LuaJIT with a mock Resolve (`python -I tests/bridge_harness/run_bridge_test.py <luajit.exe>`); `tools/resolve-test/` adds a Scripts menu entry that opens a test project
+- **Mock Resolve tests**: `AutoSubs-App/tests/bridge_harness/` runs the real launcher under LuaJIT with a mock Resolve (`python -I tests/bridge_harness/run_bridge_test.py <luajit.exe>`)
 - **Fusion**: Inspect tool inputs in the Fusion inspector or check node connections in the Flow view
 
 ### Common Issues

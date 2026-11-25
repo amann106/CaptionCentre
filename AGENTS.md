@@ -133,5 +133,5 @@ Always install dependencies inside `AutoSubs-App/` and compile using these targe
 - **[App README](AutoSubs-App/README.md)** - Technical architecture and code organization
 - **[CLI Guide](CLI.md)** - Command-line interface reference
 - **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
-- **Test helpers** - `tools/resolve-test/` (test projects in Resolve), `tools/bridge-probe/` (probes what Resolve's script sandbox allows), `AutoSubs-App/tests/bridge_harness/` (runs the real launcher under LuaJIT with a mock Resolve)
+- **Test helpers** - `AutoSubs-App/tests/bridge_harness/` (runs the real launcher under LuaJIT with a mock Resolve) and `AutoSubs-App/tests/mock_resolve_test.lua` (Lua module tests against a mock Resolve)
 - **[Caption Styles](Resolve-Integration/docs/caption-styles.md)** - the two caption kinds, presets, and the Fusion editing round trip
