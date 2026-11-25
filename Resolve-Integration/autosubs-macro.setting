@@ -596,7 +596,9 @@
 						end
 
 						-- Traverse all words to add new timings and recompute absolute character indices.
-						local currentFrame = hasExistingWords and wordTiming[oldWordCount].endFrame or 0
+						-- The last word still in the list (entries past newWordCount were removed above).
+						local lastWord = wordTiming[#wordTiming]
+						local currentFrame = lastWord and lastWord.endFrame or 0
 						local charIndex = 0
 
 						for i = 1, newWordCount do

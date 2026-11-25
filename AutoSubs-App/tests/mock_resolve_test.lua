@@ -541,6 +541,61 @@ do
     check(t3 and t3.index == 3 and t3.clipsDeleted == 1 and t3.itemsLeft == 1
         and t3.deleteTrackResult == "not called: track not empty", "V3: 1 deleted, 1 left, not deleted",
         t3 and tostring(t3.deleteTrackResult))
+    check(t3 and t3.leftovers and #t3.leftovers == 1 and t3.leftovers[1].isCaption == false
+        and t3.leftovers[1].clearedByRecheck == false, "V3: the other clip is reported as a leftover")
+end
+
+-- P3b: the batch DeleteClips misses one caption clip: the recheck still sees
+-- it, deletes it on its own, and the emptied track is deleted.
+do
+    print("\n=== remove: batch delete leaves a caption behind ===")
+    scene(2, old_captions(2))
+    local baseDelete = tl.DeleteClips
+    local missed = false
+    function tl:DeleteClips(items, ripple)
+        if not missed and #items > 1 then
+            missed = true
+            local some = {}
+            for i = 1, #items - 1 do some[i] = items[i] end
+            return baseDelete(self, some, ripple)
+        end
+        return baseDelete(self, items, ripple)
+    end
+    local r = AddSubtitles(req({ { 0, 1 } }, "2", { captionMode = "remove" }))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    local t2 = r and r.captionRemoval and r.captionRemoval.tracks[1]
+    check(t2 and t2.itemsLeft == 0 and not tostring(t2.deleteTrackResult):find("^not"),
+        "leftover caption deleted, track deleted", t2 and tostring(t2.deleteTrackResult))
+    local lo = t2 and t2.leftovers and t2.leftovers[1]
+    check(lo and #t2.leftovers == 1 and lo.isCaption == true and lo.clearedByRecheck == false
+        and lo.deletedSingly == true and lo.start == 96, "leftover reported: caption at 96, deleted singly",
+        lo and (tostring(lo.isCaption) .. "/" .. tostring(lo.start) .. "/" .. tostring(lo.deletedSingly)))
+    check(#tl.tracks == 2 and #track_items(tl, 2) == 1, "only the new caption on V2", fmt_items(track_items(tl, 2)))
+end
+
+-- P3c: the item list lags once (shows a deleted caption): the recheck clears it.
+do
+    print("\n=== remove: item list lags after the delete ===")
+    scene(2, old_captions(2))
+    local stale = tl.tracks[2].items[1].handle
+    local baseList = tl.GetItemListInTrack
+    local lagged = false
+    function tl:GetItemListInTrack(kind, idx)
+        local list = baseList(self, kind, idx)
+        if idx == 2 and not lagged and #list == 0 then
+            lagged = true
+            return { stale }
+        end
+        return list
+    end
+    local r = AddSubtitles(req({ { 0, 1 } }, "2", { captionMode = "remove" }))
+    check(r and r.ok == true, "ok", tostring(r and r.error))
+    local t2 = r and r.captionRemoval and r.captionRemoval.tracks[1]
+    local lo = t2 and t2.leftovers and t2.leftovers[1]
+    check(t2 and t2.itemsLeft == 0 and lo and lo.clearedByRecheck == true and lo.deletedSingly == nil,
+        "stale item cleared by the recheck, nothing deleted singly", lo and tostring(lo.clearedByRecheck))
+    check(t2 and not tostring(t2.deleteTrackResult):find("^not"), "track deleted",
+        t2 and tostring(t2.deleteTrackResult))
 end
 
 -- P4: "Remove and send" with V1 (the video) selected: old captions go and
@@ -1362,7 +1417,9 @@ end
 -- A pool without the template; each ImportFolderFromFile call plays the
 -- next entry of `results`: "ok" adds our bin, "foreign" adds a bin without
 -- the template, anything else returns false.
-local function make_import_pool(timeline, results)
+-- `existing` lists clip names already in a CaptionCentre bin (older template
+-- versions from an earlier build).
+local function make_import_pool(timeline, results, existing)
     local pool = make_media_pool(timeline, {})
     local nextId = 0
     local function make_folder(name, clips)
@@ -1375,7 +1432,21 @@ local function make_import_pool(timeline, results)
         return f
     end
     local root = make_folder("Master", { make_clip("Some footage", { Type = "Video" }) })
+    if existing then
+        local clips = {}
+        for _, clipName in ipairs(existing) do clips[#clips + 1] = make_clip(clipName) end
+        root.subs[1] = make_folder(TEMPLATE_BIN, clips)
+    end
     pool.root = root
+    pool.deletedClips = {}
+    pool.appendedTemplates = {}
+    local baseAppend = pool.AppendToTimeline
+    function pool:AppendToTimeline(clipInfos)
+        for _, ci in ipairs(clipInfos) do
+            self.appendedTemplates[#self.appendedTemplates + 1] = ci.mediaPoolItem:GetName()
+        end
+        return baseAppend(self, clipInfos)
+    end
     pool.importCalls = 0
     pool.deletedFolders = {}
     function pool:GetRootFolder() return root end
@@ -1402,18 +1473,35 @@ local function make_import_pool(timeline, results)
         end
         return true
     end
-    function pool:MoveClips() return true end
-    function pool:DeleteClips() return true end
+    function pool:MoveClips(clips, target)
+        for _, clip in ipairs(clips) do
+            local function remove_from(folder)
+                for i = #folder.clips, 1, -1 do
+                    if folder.clips[i] == clip then table.remove(folder.clips, i) end
+                end
+                for _, sub in ipairs(folder.subs) do remove_from(sub) end
+            end
+            remove_from(root)
+            target.clips[#target.clips + 1] = clip
+        end
+        return true
+    end
+    function pool:DeleteClips(clips)
+        for _, clip in ipairs(clips) do
+            self.deletedClips[#self.deletedClips + 1] = clip:GetName()
+        end
+        return true
+    end
     return pool
 end
 
 -- A fresh project (the import bookkeeping is per project) with a pool that
 -- lacks the template.
-local function import_scenario(name, results, drbExists)
+local function import_scenario(name, results, drbExists, existing)
     projectSerial = projectSerial + 1
     local id = "import-proj-" .. projectSerial
     tl = make_timeline({})
-    mp = make_import_pool(tl, results)
+    mp = make_import_pool(tl, results, existing)
     wire_project(tl, mp)
     project.GetUniqueId = function() return id end
     bmd.fileexists = function(path) return drbExists ~= false and path == DRB_PATH end
@@ -1496,6 +1584,84 @@ do
         tostring(r and r.detail))
     check(#pool.deletedFolders == 1 and #pool.root.subs == 0, "foreign imported bin removed",
         tostring(#pool.deletedFolders))
+end
+
+-- T5-T7: an older template version already in the project's media pool must
+-- not stand in for this build's version.
+local OLD_TEMPLATE = "CaptionCentre Caption cc-2000-01-01"
+check(OLD_TEMPLATE ~= TEMPLATE_CLIP, "old template name differs from the current one")
+
+local function only_used(pool, name)
+    if #pool.appendedTemplates == 0 then return false end
+    for _, used in ipairs(pool.appendedTemplates) do
+        if used ~= name then return false end
+    end
+    return true
+end
+
+local function capture_print(fn)
+    local lines, realPrint = {}, print
+    print = function(...)
+        local parts = {}
+        for i = 1, select("#", ...) do parts[#parts + 1] = tostring(select(i, ...)) end
+        lines[#lines + 1] = table.concat(parts, " ")
+    end
+    local ok, result = pcall(fn)
+    print = realPrint
+    assert(ok, result)
+    return result, table.concat(lines, "\n")
+end
+
+-- T5: only the old version is in the pool -> the current one is imported and used.
+do
+    local pool = import_scenario("old template only: current version imported", { "ok" }, nil, { OLD_TEMPLATE })
+    local r = send_at(4000)
+    check(r and r.ok == true, "captions placed", tostring(r and r.error) .. " " .. tostring(r and r.detail))
+    check(pool.importCalls == 1, "current template imported once", tostring(pool.importCalls))
+    check(only_used(pool, TEMPLATE_CLIP), "placed clips use the current template",
+        table.concat(pool.appendedTemplates, ","))
+    check(#pool.deletedClips == 0, "old template clip not deleted", table.concat(pool.deletedClips, ","))
+    local names = {}
+    for _, clip in ipairs(pool.root.subs[1].clips) do names[#names + 1] = clip:GetName() end
+    check(#names == 2 and has_value(names, OLD_TEMPLATE) and has_value(names, TEMPLATE_CLIP),
+        "both versions sit in the CaptionCentre bin", table.concat(names, ","))
+    -- A saved old-version name also maps to the current version.
+    pool.appendedTemplates = {}
+    fakeNow = 4001
+    r = AddSubtitles(req({ { 2, 3 } }, "1", { templateName = OLD_TEMPLATE }))
+    check(r and r.ok == true and only_used(pool, TEMPLATE_CLIP), "saved old name sends the current version",
+        table.concat(pool.appendedTemplates, ","))
+    local list = GetTemplates(true)
+    local animatedEntries = 0
+    for _, entry in ipairs(list) do
+        if entry.value:find("CaptionCentre Caption", 1, true) then animatedEntries = animatedEntries + 1 end
+    end
+    check(animatedEntries == 1 and list[1].value == "CaptionCentre Caption",
+        "template list shows one CaptionCentre entry", tostring(animatedEntries))
+end
+
+-- T6: both versions in the pool -> the current one is used, no import.
+do
+    local pool = import_scenario("old and current template: no import", { "ok" }, nil,
+        { OLD_TEMPLATE, TEMPLATE_CLIP })
+    local r = send_at(5000)
+    check(r and r.ok == true, "captions placed", tostring(r and r.error) .. " " .. tostring(r and r.detail))
+    check(pool.importCalls == 0, "no import", tostring(pool.importCalls))
+    check(only_used(pool, TEMPLATE_CLIP), "placed clips use the current template",
+        table.concat(pool.appendedTemplates, ","))
+end
+
+-- T7: the import fails -> the old version is used, and that is logged.
+do
+    local pool = import_scenario("import fails: old template used", { "fail" }, nil, { OLD_TEMPLATE })
+    local r, log = capture_print(function() return send_at(6000) end)
+    check(r and r.ok == true, "captions placed", tostring(r and r.error) .. " " .. tostring(r and r.detail))
+    check(pool.importCalls == 1, "import attempted", tostring(pool.importCalls))
+    check(only_used(pool, OLD_TEMPLATE), "placed clips use the old template",
+        table.concat(pool.appendedTemplates, ","))
+    check(log:find("Using older caption template '" .. OLD_TEMPLATE .. "'", 1, true) ~= nil,
+        "fallback to the old template is logged", log)
+    check(#pool.deletedClips == 0, "old template clip not deleted", table.concat(pool.deletedClips, ","))
 end
 
 os.time = realTime

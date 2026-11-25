@@ -212,7 +212,13 @@ export interface AddSubtitlesResult {
     captionRemoval?: {
       tracksBefore?: number;
       tracksAfter?: number;
-      tracks: { index: number; clipsDeleted: number; itemsLeft: number; deleteTrackResult: string }[];
+      tracks: {
+        index: number;
+        clipsDeleted: number;
+        itemsLeft: number;
+        deleteTrackResult: string;
+        leftovers?: { name?: string; start?: number; duration?: number; isCaption: boolean; clearedByRecheck: boolean; deletedSingly?: boolean }[];
+      }[];
     };
     detail?: string;
   } | false;

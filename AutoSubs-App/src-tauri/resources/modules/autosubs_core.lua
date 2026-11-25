@@ -308,12 +308,16 @@ local function walk_media_pool(folder, onClip)
 end
 
 local get_templates
-local get_template_item
+local find_caption_template
 local get_video_tracks
 local get_audio_tracks
 
+-- Any name of the bundled animated template (the display name, this build's
+-- versioned name, or an older version's name saved by an earlier build) means
+-- this build's version: an older copy left in the media pool must never stand
+-- in for it while the current one can be imported.
 local function resolve_template_name(templateName)
-    if templateName == ANIMATED_CAPTION_DISPLAY_NAME then
+    if caption_style.is_autosubs_template(templateName) then
         return ANIMATED_CAPTION
     end
     return templateName
@@ -328,16 +332,14 @@ local function get_root_subfolder(rootFolder, folderName)
     return nil
 end
 
+-- Exact-name lookup. Animated-template names resolve to this build's
+-- versioned name, so an older version never matches here; see
+-- find_older_caption_template for the explicit fallback.
 local function find_template_item(folder, templateName)
     local template, sourceBin
     templateName = resolve_template_name(templateName)
-    -- The bundled animated template is versioned ("CaptionCentre Caption <version>"),
-    -- so an older caption-bin.drb or a version skew between builds must still
-    -- match. Any other name is compared exactly.
-    local wantsAnimated = caption_style.is_autosubs_template(templateName)
     walk_media_pool(folder, function(clip, clipFolder)
-        local clipName = clip_property(clip, "Clip Name")
-        if clipName == templateName or (wantsAnimated and caption_style.is_autosubs_template(clipName)) then
+        if clip_property(clip, "Clip Name") == templateName then
             template = clip
             sourceBin = clipFolder
             return true
@@ -346,31 +348,18 @@ local function find_template_item(folder, templateName)
     return template, sourceBin
 end
 
-local function delete_obsolete_caption_templates(autosubsFolder, currentTemplate)
-    local obsoleteTemplates = {}
-    local currentTemplateId = call_api(currentTemplate, "GetUniqueId")
-    if currentTemplateId == nil then
-        -- Without a reliable id for the template we just imported, a cleanup
-        -- pass could delete that very clip. Leave the bin untouched instead.
-        print("Skipping obsolete caption template cleanup: current template has no unique id")
-        return
-    end
-    for _, clip in ipairs(safe_list(call_api(autosubsFolder, "GetClipList"))) do
+-- Any version of the bundled animated template other than this build's, for
+-- when the current version cannot be imported. Returns the clip and its name.
+local function find_older_caption_template(folder)
+    local template, templateName
+    walk_media_pool(folder, function(clip)
         local clipName = clip_property(clip, "Clip Name")
-        if call_api(clip, "GetUniqueId") ~= currentTemplateId and caption_style.is_autosubs_template(clipName) then
-            table.insert(obsoleteTemplates, clip)
+        if clipName ~= ANIMATED_CAPTION and caption_style.is_autosubs_template(clipName) then
+            template, templateName = clip, clipName
+            return true
         end
-    end
-    if #obsoleteTemplates == 0 then
-        return
-    end
-
-    local deleted, deleteResult = pcall(function()
-        return mediaPool:DeleteClips(obsoleteTemplates)
     end)
-    if not deleted or not deleteResult then
-        print("Failed to delete obsolete CaptionCentre caption templates")
-    end
+    return template, templateName
 end
 
 -- Unique ids of the root folder's direct subfolders, or nil when any of them
@@ -491,7 +480,8 @@ local function import_default_template(rootFolder)
         return template
     end
 
-    delete_obsolete_caption_templates(targetBin, template)
+    -- Older template versions in the bin are left alone: captions already on
+    -- timelines came from them, and they are the fallback if a later import fails.
     local remainingClips = safe_list(call_api(sourceBin, "GetClipList"))
     if #remainingClips > 0 then
         mediaPool:DeleteClips(remainingClips)
@@ -606,8 +596,29 @@ get_templates = function(force)
     return t
 end
 
--- Find the template item with the specified name using media pool traversal
-get_template_item = find_template_item
+-- Find a template clip by name. For the bundled animated template (any of
+-- its names) this is this build's version, imported when the media pool
+-- lacks it; only when that import fails does an older version stand in (and
+-- that is logged). Returns the clip (or nil), the name of the clip used, and
+-- the import error if there was one.
+find_caption_template = function(rootFolder, templateName)
+    templateName = resolve_template_name(templateName)
+    local template = find_template_item(rootFolder, templateName)
+    if template or templateName ~= ANIMATED_CAPTION then
+        return template, templateName
+    end
+    local imported, importErr = ensure_default_template(rootFolder)
+    if imported then
+        return imported, ANIMATED_CAPTION
+    end
+    local older, olderName = find_older_caption_template(rootFolder)
+    if older then
+        print("[CaptionCentre] Using older caption template '" .. tostring(olderName) ..
+            "' because '" .. ANIMATED_CAPTION .. "' could not be imported: " .. tostring(importErr))
+        return older, olderName, importErr
+    end
+    return nil, ANIMATED_CAPTION, importErr
+end
 
 function GetTimelineInfo()
     -- Get project and media pool (resets template-import flag on project switch)
@@ -1957,28 +1968,21 @@ local function get_template(rootFolder, templateName, timeline)
     end
 
     templateName = resolve_template_name(templateName)
-    local templateItem = nil
-    local resolvedName = templateName -- tracks which template was actually found
+    -- resolvedName tracks which template was actually found.
+    local templateItem, resolvedName, importErr = nil, templateName, nil
     if templateName ~= nil and templateName ~= "" then
-        templateItem = get_template_item(rootFolder, templateName)
-    end
-    -- If the template wasn't found, auto-import the default caption-bin.drb
-    -- (retried on later requests, see ensure_default_template), then retry
-    -- the lookup.
-    local importErr = nil
-    if not templateItem and templateName ~= nil and templateName ~= "" then
-        local _
-        _, importErr = ensure_default_template(rootFolder)
-        templateItem = get_template_item(rootFolder, templateName)
+        templateItem, resolvedName, importErr = find_caption_template(rootFolder, templateName)
     end
     if not templateItem then
-        templateItem = get_template_item(rootFolder, "Default Template")
+        templateItem = find_template_item(rootFolder, "Default Template")
         resolvedName = "Default Template"
     end
-    -- Final fallback: the bundled animated caption template.
-    if not templateItem then
-        templateItem = get_template_item(rootFolder, ANIMATED_CAPTION)
-        resolvedName = ANIMATED_CAPTION
+    -- Final fallback: the bundled animated caption template (imported if
+    -- missing, an older version only if that import fails).
+    if not templateItem and templateName ~= ANIMATED_CAPTION then
+        local fallbackErr
+        templateItem, resolvedName, fallbackErr = find_caption_template(rootFolder, ANIMATED_CAPTION)
+        importErr = importErr or fallbackErr
     end
     if not templateItem then
         return nil, nil, "Could not find subtitle template '" .. tostring(templateName) ..
@@ -1992,6 +1996,73 @@ local function get_template(rootFolder, templateName, timeline)
     return templateItem, template_frame_rate, nil, resolvedName
 end
 
+local function track_item_list(timeline, idx)
+    local list = {}
+    local ok, items = pcall(function() return timeline:GetItemListInTrack("video", idx) end)
+    if ok and type(items) == "table" then
+        for _, item in pairs(items) do list[#list + 1] = item end
+    end
+    return list
+end
+
+local function timeline_item_key(item)
+    local ok, id = pcall(function() return item:GetUniqueId() end)
+    if ok and id ~= nil then return tostring(id) end
+    local okStart, start = pcall(function() return item:GetStart() end)
+    return "start:" .. tostring(okStart and start or "?")
+end
+
+-- What is left on a caption track after the batch DeleteClips. Seen on 21.2:
+-- the track reported one item left although a listing right after showed
+-- none, so a lagging item list and a caption clip the batch missed are both
+-- possible. Re-read for up to ~1 s; if what remains is all caption clips,
+-- delete them one at a time. Each leftover from the first read goes into
+-- entry.leftovers ({ name, start, duration, isCaption, clearedByRecheck,
+-- deletedSingly }). Returns how many items the track holds at the end.
+local LEFTOVER_RECHECK_WAIT = 0.2
+local LEFTOVER_RECHECK_TOTAL = 1.0
+local function settle_caption_track(timeline, idx, entry)
+    local items = track_item_list(timeline, idx)
+    if #items == 0 then return 0 end
+
+    local leftovers, byKey = {}, {}
+    for _, item in ipairs(items) do
+        local info = { isCaption = is_caption_clip(item), clearedByRecheck = false }
+        pcall(function() info.name = item:GetName() end)
+        pcall(function() info.start = item:GetStart() end)
+        pcall(function() info.duration = item:GetDuration() end)
+        leftovers[#leftovers + 1] = info
+        byKey[timeline_item_key(item)] = info
+    end
+    entry.leftovers = leftovers
+
+    local waited = 0
+    while #items > 0 and waited < LEFTOVER_RECHECK_TOTAL do
+        bmd.wait(LEFTOVER_RECHECK_WAIT)
+        waited = waited + LEFTOVER_RECHECK_WAIT
+        items = track_item_list(timeline, idx)
+    end
+    local still = {}
+    for _, item in ipairs(items) do still[timeline_item_key(item)] = true end
+    for key, info in pairs(byKey) do
+        info.clearedByRecheck = not still[key]
+    end
+    if #items == 0 then return 0 end
+
+    for _, item in ipairs(items) do
+        if not is_caption_clip(item) then return #items end
+    end
+    for _, item in ipairs(items) do
+        local ok, res = pcall(function() return timeline:DeleteClips({ item }, false) end)
+        local info = byKey[timeline_item_key(item)]
+        if info then info.deletedSingly = ok and res ~= false end
+        if not (ok and res ~= false) then
+            print("[CaptionCentre] Could not delete leftover caption clip: " .. tostring(res))
+        end
+    end
+    return #track_item_list(timeline, idx)
+end
+
 -- "Remove and send": deletes every caption clip on the timeline (captions
 -- only, see is_caption_clip), then deletes each of those tracks that is now
 -- completely empty. Video 1 and any track that still holds another clip are
@@ -2001,7 +2072,9 @@ end
 -- clipsDeleted, itemsLeft, deleteTrackResult } } }, one entry per caption
 -- track in track order. deleteTrackResult is what DeleteTrack returned
 -- ("true", "false", "nil", "error: ...") or why it was not called
--- ("not called: video 1", "not called: track not empty").
+-- ("not called: video 1", "not called: track not empty"). A track that
+-- still held items after the batch delete also gets `leftovers` (see
+-- settle_caption_track).
 local function remove_timeline_captions(timeline)
     local removed, deletedTracks = 0, {}
     local byTrack = caption_clips_by_track(timeline)
@@ -2030,11 +2103,7 @@ local function remove_timeline_captions(timeline)
     for i = #byTrack, 1, -1 do
         local idx = byTrack[i].index
         local entry = report.tracks[i]
-        local items = timeline:GetItemListInTrack("video", idx)
-        local left = 0
-        if type(items) == "table" then
-            for _ in pairs(items) do left = left + 1 end
-        end
+        local left = settle_caption_track(timeline, idx, entry)
         entry.itemsLeft = left
         if idx <= 1 then
             entry.deleteTrackResult = "not called: video 1"
@@ -3066,14 +3135,8 @@ function GeneratePreview(req)
     end
 
     -- Resolve the template item
-    local templateItem = get_template_item(rootFolder, templateName)
-    local importErr = nil
-    if not templateItem then
-        -- Template missing — trigger auto-import and retry
-        local _
-        _, importErr = ensure_default_template(rootFolder)
-        templateItem = get_template_item(rootFolder, templateName)
-    end
+    -- The animated template is imported when missing (see find_caption_template).
+    local templateItem, _, importErr = find_caption_template(rootFolder, templateName)
     if not templateItem then
         return make_error("Failed to generate preview",
             "Could not find subtitle template '" .. tostring(templateName) .. "' in media pool" ..
@@ -3347,14 +3410,8 @@ function OpenPresetEdit(req)
     if not rootFolder then
         return { error = "Could not read the media pool" }
     end
-    local templateItem = get_template_item(rootFolder, ANIMATED_CAPTION)
-    local importErr = nil
-    if not templateItem then
-        -- Template missing: trigger auto-import and retry.
-        local _
-        _, importErr = ensure_default_template(rootFolder)
-        templateItem = get_template_item(rootFolder, ANIMATED_CAPTION)
-    end
+    -- Imported when missing (see find_caption_template).
+    local templateItem, _, importErr = find_caption_template(rootFolder, ANIMATED_CAPTION)
     if not templateItem then
         return { error = "Could not find '" .. ANIMATED_CAPTION .. "' template in media pool" ..
             (importErr and ("; default template import: " .. importErr) or "") }
