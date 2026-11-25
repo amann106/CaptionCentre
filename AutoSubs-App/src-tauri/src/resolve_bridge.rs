@@ -694,8 +694,23 @@ fn log_bridge_outcome(func: &str, background_poll: bool, result: &Result<String,
             if let Some(err) = response_error(body) {
                 tracing::warn!(func, error = %clip_for_log(&err), "resolve bridge: Resolve reported an error");
             }
+            if func == "AddSubtitles" {
+                if let Some(report) = caption_removal_report(body) {
+                    tracing::info!(func, report = %clip_for_log(&report), "resolve bridge: caption removal per track");
+                }
+            }
         }
     }
+}
+
+/// The "Remove and send" report AddSubtitles attaches as
+/// `result.captionRemoval` ({ tracksBefore, tracksAfter, tracks: [{ index,
+/// clipsDeleted, itemsLeft, deleteTrackResult }] }), as compact JSON for one
+/// log line. `None` when the send removed nothing (no report).
+fn caption_removal_report(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let report = value.get("result")?.get("captionRemoval")?;
+    Some(report.to_string())
 }
 
 /// Queries the Resolve server for its version. Returns `None` if the server
@@ -766,6 +781,16 @@ mod tests {
             None
         );
         assert_eq!(export_activity_after("GetTimelineInfo", &ok(r#"{"active":false}"#)), None);
+    }
+
+    #[test]
+    fn caption_removal_report_reads_the_nested_report() {
+        let body = r#"{"message":"Job completed","result":{"ok":true,"captionRemoval":{"tracksBefore":3,"tracksAfter":3,"tracks":[{"index":2,"clipsDeleted":3,"itemsLeft":0,"deleteTrackResult":"true"}]}}}"#;
+        let report = caption_removal_report(body).unwrap();
+        assert!(report.contains("\"deleteTrackResult\":\"true\""));
+        assert!(report.contains("\"tracksAfter\":3"));
+        assert_eq!(caption_removal_report(r#"{"message":"Job completed","result":{"ok":true}}"#), None);
+        assert_eq!(caption_removal_report("not json"), None);
     }
 
     #[test]

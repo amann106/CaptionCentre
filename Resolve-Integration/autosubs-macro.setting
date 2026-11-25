@@ -450,26 +450,25 @@
 							return count
 						end
 
-						-- Get current spline settings to be modified
+						-- The spline's keys are written with SetKeyFrames(keys, true), which replaces
+						-- every key. On Resolve 21.2 the settings-save method is nil here
+						-- (measured), so the old save-edit-load settings round trip failed.
 						local spline = loadstring(tool:GetData("GetDelaySpline"))()(comp, tool)
-						local settings = spline:SaveSettings()
 
 						if tool:GetInput("AnimationLevel") == 1 then
 							-- Restore word timing keyframes
 							local wordTiming = tool:GetData("WordTiming")
 							local keyframes = loadstring(tool:GetData("ConvertToDelayKeyframes"))()(comp, tool, wordTiming)
 
-							settings.Tools[spline.Name].KeyFrames = keyframes
-							spline:LoadSettings(settings)
+							spline:SetKeyFrames(keyframes, true)
 						else
 							-- Remove word timing keyframes
 							-- TODO: Investigate if easier to set Order type to Automatic
 							local text = tool:GetInput("Text")
 							if text and utf8len(text) > 0 then
-								settings.Tools[spline.Name].KeyFrames = {
+								spline:SetKeyFrames({
 									[utf8len(text)] = { 0, Flags = { StepIn = true } },
-								}
-								spline:LoadSettings(settings)
+								}, true)
 							end
 						end
 
@@ -485,6 +484,20 @@
 						for _, word in ipairs(wordTiming) do
 							local revealFrame = word.revealFrame or word.startFrame
 							keyframes[word.startIndex] = { math.max(0, revealFrame), Flags = { StepIn = true } }
+						end
+						-- SetKeyFrames accepts but ignores Flags (docs/resolve-reference
+						-- BezierSpline.md), so StepIn alone would leave linear segments and
+						-- characters inside a word would get in-between delays. Add a hold key
+						-- one character before each word start, carrying the previous word's
+						-- delay, so the curve stays stepped either way.
+						local starts = {}
+						for index in pairs(keyframes) do table.insert(starts, index) end
+						table.sort(starts)
+						for k = 2, #starts do
+							local holdIndex = starts[k] - 1
+							if holdIndex > starts[k - 1] then
+								keyframes[holdIndex] = { keyframes[starts[k - 1]][1], Flags = { StepIn = true } }
+							end
 						end
 						return keyframes
 					end
@@ -502,24 +515,27 @@
 
 						local spline = loadstring(tool:GetData("GetDelaySpline"))()(comp, tool)
 
-						-- Get current spline data so we can modify the keyframes
-						local settings = spline:SaveSettings()
+						-- Write the keys with SetKeyFrames(keys, true), which replaces every key on
+						-- the spline (keys not in the table are removed). Resolve 21.2 has no
+						-- settings-save method here (measured: nil), so the old save-edit-load settings
+						-- round trip failed on every call.
+						local keyframes
 						if tool:GetInput("AnimationLevel") == 1 then
-							local keyframes = loadstring(tool:GetData("ConvertToDelayKeyframes"))()(comp, tool, wordTiming)
-							settings.Tools[spline.Name].KeyFrames = keyframes
+							keyframes = loadstring(tool:GetData("ConvertToDelayKeyframes"))()(comp, tool, wordTiming)
 						else
 							-- Segment-level animation: reveal the entire text at once.
 							local text = tool:GetInput("Text")
 							if text and utf8len(text) > 0 then
-								settings.Tools[spline.Name].KeyFrames = {
+								keyframes = {
 									[utf8len(text)] = { 0, Flags = { StepIn = true } },
 								}
 							else
-								settings.Tools[spline.Name].KeyFrames = {}
+								-- Empty text: an empty table with replace = true removes every key,
+								-- the same result as the old empty KeyFrames table loaded back.
+								keyframes = {}
 							end
 						end
-						-- Apply the modified settings back to the spline
-						spline:LoadSettings(settings)
+						spline:SetKeyFrames(keyframes, true)
 
 						tool:SetData("WordTiming", wordTiming)
 						loadstring(tool:GetData("UpdateHighlight"))()(comp, tool)

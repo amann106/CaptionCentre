@@ -208,6 +208,12 @@ export interface AddSubtitlesResult {
     skipped?: number;
     /** Previous caption clips deleted first ("Remove and send"). */
     captionsRemoved?: number;
+    /** What "Remove and send" did per caption track (logged by the Rust bridge). */
+    captionRemoval?: {
+      tracksBefore?: number;
+      tracksAfter?: number;
+      tracks: { index: number; clipsDeleted: number; itemsLeft: number; deleteTrackResult: string }[];
+    };
     detail?: string;
   } | false;
 }

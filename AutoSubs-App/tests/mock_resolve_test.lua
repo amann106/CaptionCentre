@@ -529,6 +529,18 @@ do
         fmt_items(track_items(tl, 1)))
     check(has_item(2, 24 * 40, 24 * 50) and #track_items(tl, 2) == 3,
         "other clip kept, 2 new captions beside it", fmt_items(track_items(tl, 2)))
+    -- The per-track removal report the app logs.
+    local rep = r and r.captionRemoval
+    local t2, t3 = rep and rep.tracks[1], rep and rep.tracks[2]
+    check(rep and rep.tracksBefore == 3 and rep.tracksAfter == 2 and #rep.tracks == 2,
+        "removal report: 3 -> 2 tracks, 2 caption tracks", rep and (tostring(rep.tracksBefore) .. "->" ..
+        tostring(rep.tracksAfter)) or "no report")
+    check(t2 and t2.index == 2 and t2.clipsDeleted == 3 and t2.itemsLeft == 0
+        and not tostring(t2.deleteTrackResult):find("^not"), "V2: 3 deleted, 0 left, DeleteTrack called",
+        t2 and tostring(t2.deleteTrackResult))
+    check(t3 and t3.index == 3 and t3.clipsDeleted == 1 and t3.itemsLeft == 1
+        and t3.deleteTrackResult == "not called: track not empty", "V3: 1 deleted, 1 left, not deleted",
+        t3 and tostring(t3.deleteTrackResult))
 end
 
 -- P4: "Remove and send" with V1 (the video) selected: old captions go and
@@ -553,6 +565,7 @@ do
     scene(2, old_captions(2))
     local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "2", { captionMode = "keep" }))
     check(r and r.ok == true, "ok", tostring(r and r.error))
+    check(r and r.captionRemoval == nil, "keep: no removal report")
     check(#tl.tracks == 3 and #track_items(tl, 3) == 2, "new captions on new V3", "tracks=" .. #tl.tracks)
     check(#track_items(tl, 2) == 3 and has_item(2, 48, 72), "old captions on V2 untouched",
         fmt_items(track_items(tl, 2)))
@@ -578,6 +591,12 @@ do
     local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1", { captionMode = "remove" }))
     check(r and r.ok == true, "ok", tostring(r and r.error))
     check(r and r.captionsRemoved == 3, "3 old captions removed", tostring(r and r.captionsRemoved))
+    local rep = r and r.captionRemoval
+    local t2 = rep and rep.tracks[1]
+    check(rep and rep.tracksBefore == 2 and rep.tracksAfter == 2 and t2 and t2.index == 2
+        and t2.itemsLeft == 0 and t2.deleteTrackResult == "true",
+        "removal report shows DeleteTrack true but the track count unchanged",
+        rep and t2 and (tostring(rep.tracksAfter) .. " " .. tostring(t2.deleteTrackResult)) or "no report")
     check(#tl.tracks == 2, "no new track added", "tracks=" .. #tl.tracks)
     check(#track_items(tl, 2) == 2 and not has_item(2, 96, 120), "only the 2 new captions on V2",
         fmt_items(track_items(tl, 2)))

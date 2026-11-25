@@ -1995,12 +1995,20 @@ end
 -- "Remove and send": deletes every caption clip on the timeline (captions
 -- only, see is_caption_clip), then deletes each of those tracks that is now
 -- completely empty. Video 1 and any track that still holds another clip are
--- never deleted. Returns the number of clips removed and the deleted track
--- indices (as numbered before the deletion), in ascending order.
+-- never deleted. Returns the number of clips removed, the deleted track
+-- indices (as numbered before the deletion) in ascending order, and a report
+-- for the app log: { tracksBefore, tracksAfter, tracks = { { index,
+-- clipsDeleted, itemsLeft, deleteTrackResult } } }, one entry per caption
+-- track in track order. deleteTrackResult is what DeleteTrack returned
+-- ("true", "false", "nil", "error: ...") or why it was not called
+-- ("not called: video 1", "not called: track not empty").
 local function remove_timeline_captions(timeline)
     local removed, deletedTracks = 0, {}
     local byTrack = caption_clips_by_track(timeline)
-    for _, entry in ipairs(byTrack) do
+    local report = { tracksBefore = tonumber(timeline:GetTrackCount("video")), tracks = {} }
+    for n, entry in ipairs(byTrack) do
+        local before = removed
+        report.tracks[n] = { index = entry.index, clipsDeleted = 0, itemsLeft = -1, deleteTrackResult = "not checked" }
         local okBatch, res = pcall(function() return timeline:DeleteClips(entry.clips, false) end)
         if okBatch and res ~= false then
             removed = removed + #entry.clips
@@ -2016,23 +2024,34 @@ local function remove_timeline_captions(timeline)
                 end
             end
         end
+        report.tracks[n].clipsDeleted = removed - before
     end
     -- Highest index first so lower indices stay valid while deleting.
     for i = #byTrack, 1, -1 do
         local idx = byTrack[i].index
-        if idx > 1 then
-            local items = timeline:GetItemListInTrack("video", idx)
-            if type(items) ~= "table" or next(items) == nil then
-                local ok, res = pcall(function() return timeline:DeleteTrack("video", idx) end)
-                if ok and res ~= false then
-                    table.insert(deletedTracks, 1, idx)
-                end
+        local entry = report.tracks[i]
+        local items = timeline:GetItemListInTrack("video", idx)
+        local left = 0
+        if type(items) == "table" then
+            for _ in pairs(items) do left = left + 1 end
+        end
+        entry.itemsLeft = left
+        if idx <= 1 then
+            entry.deleteTrackResult = "not called: video 1"
+        elseif left > 0 then
+            entry.deleteTrackResult = "not called: track not empty"
+        else
+            local ok, res = pcall(function() return timeline:DeleteTrack("video", idx) end)
+            entry.deleteTrackResult = ok and tostring(res) or ("error: " .. tostring(res))
+            if ok and res ~= false then
+                table.insert(deletedTracks, 1, idx)
             end
         end
     end
+    report.tracksAfter = tonumber(timeline:GetTrackCount("video"))
     print("[CaptionCentre] Removed " .. removed .. " previous caption clips and " .. #deletedTracks ..
         " empty tracks")
-    return removed, deletedTracks
+    return removed, deletedTracks, report
 end
 
 -- Where a track index lands after the tracks in `deletedTracks` were
@@ -2094,7 +2113,8 @@ end
 --      caption range (e.g. the user's video on Video 1): then the first free
 --      track. Captions are never written over other clips.
 -- Speakers pinned to the selected track follow the captions to the chosen one.
--- Returns trackIndex, speakers, captionsRemoved.
+-- Returns trackIndex, speakers, captionsRemoved, removalReport (nil unless
+-- captionMode is "remove"; see remove_timeline_captions).
 local function choose_caption_track(timeline, subtitles, speakers, trackIndex, captionMode, frame_rate,
                                     timelineStart, markIn, markOut)
     local firstFrame = to_frames(subtitles[1]["start"], frame_rate) + timelineStart
@@ -2104,6 +2124,7 @@ local function choose_caption_track(timeline, subtitles, speakers, trackIndex, c
     local selected = tonumber(trackIndex)
     selected = selected and selected >= 1 and math.floor(selected) or nil
     local removed = 0
+    local removalReport
 
     local chosen
     if captionMode == "keep" then
@@ -2112,7 +2133,7 @@ local function choose_caption_track(timeline, subtitles, speakers, trackIndex, c
         local selectedDeleted = false
         if captionMode == "remove" then
             local deletedTracks
-            removed, deletedTracks = remove_timeline_captions(timeline)
+            removed, deletedTracks, removalReport = remove_timeline_captions(timeline)
             if selected then
                 selected = remap_track_index(selected, deletedTracks)
                 selectedDeleted = selected == nil
@@ -2148,7 +2169,7 @@ local function choose_caption_track(timeline, subtitles, speakers, trackIndex, c
             end
         end
     end
-    return chosen, speakers, removed
+    return chosen, speakers, removed, removalReport
 end
 
 local function normalize_speaker_id(id)
@@ -2485,6 +2506,9 @@ function AddSubtitles(req)
 
     -- Wrap placement so the export restore below runs on every exit path.
     local result
+    -- What "Remove and send" did per caption track; attached to the result
+    -- (success or error) as `captionRemoval` so the app can log it.
+    local removalReport
     local ok, err = pcall(function()
         result = (function()
             local data, loadErr = load_subtitle_data(req)
@@ -2529,8 +2553,8 @@ function AddSubtitles(req)
 
             -- Only now, with the template found, may old captions be removed.
             local captionsRemoved
-            trackIndex, speakers, captionsRemoved = choose_caption_track(timeline, subtitles, speakers, trackIndex,
-                captionMode, frame_rate, timelineStart, markIn, markOut)
+            trackIndex, speakers, captionsRemoved, removalReport = choose_caption_track(timeline, subtitles,
+                speakers, trackIndex, captionMode, frame_rate, timelineStart, markIn, markOut)
 
             speakers = sanitize_speaker_tracks(timeline, speakers, trackIndex, markIn, markOut)
 
@@ -2768,7 +2792,10 @@ function AddSubtitles(req)
     end
 
     if not ok then
-        return make_error("Failed to add subtitles", err)
+        result = make_error("Failed to add subtitles", err)
+    end
+    if removalReport and type(result) == "table" then
+        result.captionRemoval = removalReport
     end
     return result
 end
