@@ -1,31 +1,39 @@
-# CaptionCentre 1.0.0
+# CaptionCentre 1.0.1
 
-Free, local AI subtitles for **DaVinci Resolve 21.2 on Windows**. No cloud, no subscription, no account, and no audio leaving your PC.
+Free, local AI subtitles for **DaVinci Resolve 21.2**, on Windows and now on **Mac (beta)**.
 
-CaptionCentre is based on [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney, released under the MIT License.
+## What's new
+
+- **Only the section you selected.** When you send captions, CaptionCentre now only looks at the section between your **In and Out points**. It no longer counts, or offers to remove, the captions on the rest of the timeline, and it leaves your own Text+ titles alone.
+- **Asking is now optional.** CaptionCentre asks before replacing captions. Tick **Don't ask me again**, or use **Settings > Existing captions**, to always keep or always replace them.
+- **Mac version (beta).** For Apple Silicon and Intel Macs with macOS 13.4 or later.
 
 ## Download
 
-Download **`CaptionCentre_1.0.0_x64-setup.exe`** below, under **Assets**, and run it.
+| Your computer | File (under **Assets** below) |
+|---|---|
+| Windows 10 or 11 | `CaptionCentre_1.0.1_x64-setup.exe` |
+| Mac with an Apple chip (M1 or newer) | `CaptionCentre_1.0.1_Mac-Apple-Silicon.pkg` |
+| Mac with an Intel chip | `CaptionCentre_1.0.1_Mac-Intel.pkg` |
 
-New to CaptionCentre? Read the **[install and use guide](https://github.com/amann106/CaptionCentre/blob/main/docs/install-guide.md)** for step-by-step instructions.
+Already have CaptionCentre? Run the new installer over the old version, then restart DaVinci Resolve. Your settings and subtitles are kept.
 
-## What's different from AutoSubs
+**Windows:** if you see "Windows protected your PC", click **More info**, then **Run anyway**.
 
-- **Works with DaVinci Resolve 21.2**, including the free version. Resolve 21.2 restricts what scripts can do; CaptionCentre is rebuilt to work within those restrictions.
-- **Windows only.** There is no macOS or Linux build.
-- **DaVinci Resolve only.** There is no Premiere Pro or After Effects support. CaptionCentre also runs on its own as a standalone app for audio and video files.
-- **No automatic updates.** CaptionCentre does not check for or install updates. To get a new version, download the new installer from this [Releases page](https://github.com/amann106/CaptionCentre/releases) and run it.
-- **Runs alongside AutoSubs.** CaptionCentre has its own name, install folder, settings and Resolve menu entry (**Workspace > Scripts > CaptionCentre**). Installing or uninstalling CaptionCentre does not affect an existing AutoSubs install.
+## Mac: allowing the installer the first time
 
-## Known limitations
+1. Double-click the `.pkg` file. macOS says it can't check the file. Click **Done** (not **Move to Trash**).
+2. Open the Apple menu > **System Settings** > **Privacy & Security**.
+3. Scroll down to **Security**. Next to the message about CaptionCentre, click **Open Anyway**. The button is only there for about an hour after step 1.
+4. Confirm with **Open Anyway** and enter your Mac password. The installer opens.
 
-- **Unsigned installer.** Windows SmartScreen may show "Windows protected your PC". Click **More info**, then **Run anyway**. If Windows Smart App Control is on, Windows blocks the installer completely; the [install guide](https://github.com/amann106/CaptionCentre/blob/main/docs/install-guide.md#if-windows-blocks-the-installer-completely) explains the options.
-- **Graphics drivers required.** CaptionCentre needs up-to-date graphics drivers (it uses `vulkan-1.dll`, which graphics drivers install).
-- **First run downloads the speech model.** Whisper Large Turbo (about 1.6 GB) downloads once on first use.
-- **Run the Resolve menu entry each session.** Click **Workspace > Scripts > CaptionCentre** once each time you start Resolve, and after switching projects.
-- **Other known issues** (and workarounds) are listed in **[Known issues](https://github.com/amann106/CaptionCentre/blob/main/docs/known-issues.md)**.
+Apple shows this warning because CaptionCentre is not registered with Apple's paid developer programme. Only do this for a file you downloaded from the CaptionCentre Releases page.
 
-## Reporting problems
+**The Mac version is a beta.** It was installed, opened and used to transcribe on Macs automatically, but it has **not been tested with DaVinci Resolve on a Mac**. Please [report](https://github.com/amann106/CaptionCentre/issues) what works and what doesn't.
 
-Open an issue at <https://github.com/amann106/CaptionCentre/issues>. In CaptionCentre's error window, click **Copy Logs & Report** and paste the copied log into the issue.
+## More help
+
+- [Install and use guide](https://github.com/amann106/CaptionCentre/blob/main/docs/install-guide.md)
+- [Known issues](https://github.com/amann106/CaptionCentre/blob/main/docs/known-issues.md)
+
+CaptionCentre is based on [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney, released under the MIT License.

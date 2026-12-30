@@ -7,6 +7,11 @@
       "minimumSystemVersion": "13.3",
       "signingIdentity": "-",
       "hardenedRuntime": false
+    },
+    "resources": {
+      "../../Mac-Package/NOTICES-macOS.txt": "licenses/NOTICES-macOS.txt",
+      "../../THIRD_PARTY_NOTICES.txt": "licenses/THIRD_PARTY_NOTICES.txt",
+      "binaries/FFmpeg-LGPL-2.1.txt": "licenses/FFmpeg-LGPL-2.1.txt"
     }
   }
 }

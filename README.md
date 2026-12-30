@@ -1,8 +1,8 @@
 # CaptionCentre
 
-Free, local AI subtitles for **DaVinci Resolve 21.2 on Windows**. No subscription, no account, and no audio leaving your PC.
+Free, local AI subtitles for **DaVinci Resolve 21.2** on Windows, with a **beta for Mac**. No subscription, no account, and no audio leaving your computer.
 
-> **CaptionCentre is a fork of [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney (MIT licence).** It adapts AutoSubs for DaVinci Resolve 21.2 on Windows, with minor improvements. All the core features (transcription, the AI models, speaker labels and caption templates) are AutoSubs' work.
+> **CaptionCentre is a fork of [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney (MIT licence).** It adapts AutoSubs for DaVinci Resolve 21.2, with minor improvements. All the core features (transcription, the AI models, speaker labels and caption templates) are AutoSubs' work.
 
 - **Speech to subtitles:** turns your timeline audio (or any audio or video file) into timestamped subtitles. Pick from several AI models, from fast and lightweight to maximum accuracy.
 - **Speaker labels:** detects who is speaking and labels each speaker, so each person can have their own caption style.
@@ -15,9 +15,12 @@ CaptionCentre also runs on its own as a standalone app, without Resolve.
 
 ## Platform
 
-CaptionCentre is **Windows only** (64-bit Windows 10 or Windows 11) and needs **DaVinci Resolve 21.2** (the free version is fine).
+CaptionCentre needs **DaVinci Resolve 21.2** (the free version is fine) and one of these:
 
-**macOS and Linux are not supported, and no macOS or Linux builds are provided.** The macOS packaging files (`Mac-Package/`) and some macOS-specific code are still in this repository because they came from AutoSubs, but CaptionCentre does not maintain or test them. If you use a Mac, use the official [AutoSubs](https://github.com/tmoroney/auto-subs) instead.
+- **Windows:** 64-bit Windows 10 or Windows 11.
+- **Mac (beta):** macOS 13.4 or later, Apple Silicon or Intel.
+
+**The Mac version is a beta.** It is built and tested automatically on GitHub's Macs (installing, opening and transcribing), but it has **not been tested with DaVinci Resolve on a Mac**. Please [report](https://github.com/amann106/CaptionCentre/issues) what works and what doesn't. The Mac version builds on AutoSubs' Mac code. There is no Linux version.
 
 ## What's different from AutoSubs
 
@@ -27,7 +30,7 @@ CaptionCentre is **Windows only** (64-bit Windows 10 or Windows 11) and needs **
 - **Replace all with Undo** in the subtitle search, and **clearer, plain-English error messages** (with the technical details still available).
 - **Installs alongside AutoSubs.** CaptionCentre has its own name, install folder, settings and Resolve menu entry, so installing or removing CaptionCentre does not affect an existing AutoSubs install.
 - **Removed:** the automatic updater, Premiere Pro and After Effects support, and the donate and promotional screens.
-- **The installer is not code-signed**, so Windows may warn about it (see [Install](#install)).
+- **The installer is not code-signed**, so Windows or macOS warns about it (see [Install](#install)).
 
 Known problems found while testing on Resolve 21.2 are listed in **[Known issues](docs/known-issues.md)**. Changes for each version are in the **[release notes](release-notes.md)**.
 
@@ -35,13 +38,34 @@ Known problems found while testing on Resolve 21.2 are listed in **[Known issues
 
 ## Download
 
-Get the latest Windows installer from the **[Releases page](https://github.com/amann106/CaptionCentre/releases)**.
+Get the latest installer from the **[Releases page](https://github.com/amann106/CaptionCentre/releases)**:
+
+- **Windows:** the file ending in `_x64-setup.exe`
+- **Mac with an Apple chip (M1 or newer):** the file ending in `_Mac-Apple-Silicon.pkg`
+- **Mac with an Intel chip:** the file ending in `_Mac-Intel.pkg`
+
+To see which chip a Mac has: Apple menu > **About This Mac**.
 
 ## Install
+
+### Windows
 
 1. Download the `.exe` installer from the [Releases page](https://github.com/amann106/CaptionCentre/releases).
 2. Run the installer. Windows SmartScreen may show **"Windows protected your PC"** because the installer is not code-signed. Click **More info**, then **Run anyway**.
 3. Follow the installer. The installer also adds **CaptionCentre** to Resolve's **Workspace → Scripts** menu.
+
+### Mac (beta)
+
+The first time, macOS blocks the installer. To allow it:
+
+1. Double-click the `.pkg` file. macOS says it can't check the file. Click **Done** (not **Move to Trash**).
+2. Open the Apple menu > **System Settings** > **Privacy & Security**.
+3. Scroll down to **Security**. Next to the message about CaptionCentre, click **Open Anyway**. The button is only there for about an hour after step 1.
+4. Confirm with **Open Anyway** and enter your Mac password. The installer opens.
+
+Apple shows this warning because CaptionCentre is not registered with Apple's paid developer programme. Only do this for a file you downloaded from the CaptionCentre Releases page. Apple's own page about this: [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/mh40616/mac).
+
+---
 
 For step-by-step instructions with more detail (including what to do if Windows blocks the installer completely), read the **[install and use guide](docs/install-guide.md)**.
 
@@ -58,7 +82,7 @@ Run **Workspace → Scripts → CaptionCentre** once each time you start Resolve
 
 ## Use it on its own
 
-1. Open CaptionCentre from the Start menu. If the mode menu at the top left shows **DaVinci Resolve**, switch it to **Standalone**.
+1. Open CaptionCentre from the Start menu (Windows) or the Applications folder (Mac). If the mode menu at the top left shows **DaVinci Resolve**, switch it to **Standalone**.
 2. Set **Source** to **File**, then drop an audio or video file onto the box or click the box to choose a file.
 3. Choose the **Language** (and **Translate** if needed) and the **Model**.
 4. Click **Generate**, then check the speakers and subtitles.
@@ -72,7 +96,7 @@ CaptionCentre can also transcribe from a terminal. See the **[CLI Guide](CLI.md)
 
 ## Supported Models
 
-CaptionCentre ships with several local transcription model families. All run fully on your PC; nothing is sent to the cloud. Models are downloaded on demand from the in-app Model Manager.
+CaptionCentre ships with several local transcription model families. All run fully on your computer; nothing is sent to the cloud. Models are downloaded on demand from the in-app Model Manager.
 
 > Accuracy is a relative 1–4 rating within CaptionCentre (higher is better). Sizes and RAM figures are approximate.
 

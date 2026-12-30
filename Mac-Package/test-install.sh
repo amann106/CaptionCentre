@@ -31,6 +31,8 @@ check "AutoSubs script untouched" grep -q autosubs "$(dirname "$script")/AutoSub
 otool -L "$bin" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/|@rpath/libswift)' && { echo "FAIL  links only to system libraries"; fail=1; }
 otool -l "$bin" | grep -A4 LC_BUILD_VERSION
 
+check "licence texts included" test -s "$app/Contents/Resources/licenses/FFmpeg-LGPL-2.1.txt"
+
 echo "== Resolve script and helper"
 check "Resolve script installed" test -s "$script"
 check "Resolve script belongs to the user" test -O "$script"
@@ -42,14 +44,20 @@ check "helper process is running" wait_for 10 pgrep -f -- --resolve-watcher
 echo "== command line"
 check "version" "$bin" --version
 say -v Samantha -o "$out/speech.aiff" "Hello and welcome. This is a test of the caption centre app running on a Mac. The quick brown fox jumps over the lazy dog."
-for args in "--model tiny.en" "--model tiny.en --no-gpu" ${EXTRA_CLI_ARGS:+"$EXTRA_CLI_ARGS"}; do
-  name="cli $args"
-  echo "-- $name"
-  # shellcheck disable=SC2086
-  perl -e 'alarm 1500; exec @ARGV' "$bin" "$out/speech.aiff" $args --lang en -f srt > "$out/out.srt" 2> "$out/$(echo "$name" | tr ' ' '_').log"
-  cat "$out/out.srt"
-  check "transcribes ($args)" grep -qi "quick brown fox" "$out/out.srt"
-done
+transcribe() { # transcribe <options>: a hang counts as a failure
+  local name; name="cli$(echo "$*" | tr ' ' '_')"
+  echo "-- $*"
+  perl -e 'alarm 900; exec @ARGV' "$bin" "$out/speech.aiff" "$@" --lang en > "$out/$name.txt" 2> "$out/$name.log"
+  cat "$out/$name.txt"
+  check "transcribes ($*)" grep -qi "brown fox" "$out/$name.txt"
+}
+transcribe --model tiny.en -f srt
+transcribe --model tiny.en --no-gpu -f srt
+transcribe --model large-v3-turbo -f srt # the default model in the app
+transcribe --model moonshine-tiny -f srt # ONNX Runtime
+transcribe --model parakeet -f srt       # ONNX Runtime
+transcribe --model tiny.en --diarize -f text # speaker labels, ONNX Runtime
+check "speaker label present" grep -q "Speaker 1" "$out/cli--model_tiny.en_--diarize_-f_text.txt"
 
 echo "== Resolve bridge, using the installed script"
 check "bridge talks to the installed script" python3 -I "$repo/AutoSubs-App/tests/bridge_harness/run_bridge_test.py" "$(which luajit)" "$script"

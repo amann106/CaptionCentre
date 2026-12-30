@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "13.4",
+      "frameworks": [
+        "../../vendor-cache/onnxruntime-mac-x86_64/libonnxruntime.dylib"
+      ]
+    },
+    "resources": {
+      "../../vendor-cache/onnxruntime-mac-x86_64/LICENSE": "licenses/ONNX-Runtime-LICENSE.txt",
+      "../../vendor-cache/onnxruntime-mac-x86_64/ThirdPartyNotices.txt": "licenses/ONNX-Runtime-ThirdPartyNotices.txt"
+    }
+  }
+}

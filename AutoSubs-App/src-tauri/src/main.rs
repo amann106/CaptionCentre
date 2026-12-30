@@ -156,6 +156,26 @@ fn setup_proxy_env() {
 #[cfg(not(target_os = "windows"))]
 fn setup_proxy_env() {}
 
+/// The Intel Mac build loads ONNX Runtime at run time (`ort/load-dynamic`) and
+/// ships it in `Contents/Frameworks`, where `ort` does not look by itself.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn setup_onnx_runtime_env() {
+    if std::env::var_os("ORT_DYLIB_PATH").is_some() {
+        return;
+    }
+    // canonicalize: the `captioncentre` command is a symlink into the bundle.
+    let dylib = std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("Frameworks/libonnxruntime.dylib")));
+    if let Some(dylib) = dylib.filter(|p| p.exists()) {
+        unsafe { std::env::set_var("ORT_DYLIB_PATH", dylib) };
+    }
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+fn setup_onnx_runtime_env() {}
+
 /// If a Resolve server is already running (e.g. from a previous app session
 /// or before a restart), ask it to hot-reload when its version differs from
 /// the app's version. This lets updated Lua code take effect without forcing
@@ -377,6 +397,7 @@ fn main() {
     // that both ureq (hf-hub) and reqwest pick up the Windows system proxy set by
     // VPN software via WinINet.
     setup_proxy_env();
+    setup_onnx_runtime_env();
 
     // Route whisper.cpp C-side logs through Rust's tracing system so they can be
     // filtered rather than being dumped raw to stderr.

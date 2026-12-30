@@ -1,0 +1,22 @@
+CaptionCentre for Mac: bundled programs and libraries
+
+THIRD_PARTY_NOTICES.txt, next to this file, covers the AI models and the Rust,
+JavaScript, whisper.cpp and kaldi-native-fbank code. Its FFmpeg, ONNX Runtime
+and DirectML entries describe the Windows version. The Mac version has these
+instead:
+
+FFmpeg 8.1.4 (Contents/MacOS/ffmpeg)
+  CaptionCentre runs it as a separate program to decode and resample audio and
+  does not link to it. Licence: GNU Lesser General Public License, version 2.1
+  or later (FFmpeg-LGPL-2.1.txt). Built without --enable-gpl, --enable-nonfree
+  or external libraries.
+  Source: https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+  Build script: https://github.com/amann106/CaptionCentre/blob/main/tools/build-mac-ffmpeg.sh
+  You may replace Contents/MacOS/ffmpeg with another build.
+
+ONNX Runtime (MIT, Copyright (c) Microsoft Corporation)
+  Source: https://github.com/microsoft/onnxruntime
+  Apple Silicon: compiled into the app, version 1.24.2, as built by the ort
+  project (https://github.com/pykeio/ort).
+  Intel: Contents/Frameworks/libonnxruntime.dylib, Microsoft's official 1.23.2
+  build.

@@ -48,11 +48,12 @@ I welcome contributions from everyone. I will try to review any pull requests as
 
 ### Platform-Specific Build Commands
 
-CaptionCentre is a Windows fork, so `npm run build:win` is the build that is tested. The macOS and Linux commands are left over from upstream.
+`npm run build:win` is the build that is tested with Resolve. macOS installers are built and tested by the **Mac build** workflow (`.github/workflows/mac-build.yml`). To build on a Mac yourself, first run `tools/build-mac-ffmpeg.sh` and copy `src-tauri/.cargo/config.macos.toml` over `config.toml` (don't commit that copy). The Linux commands are left over from upstream.
 
 The app uses platform-specific Cargo features for AI acceleration:
 
 - **macOS (Apple Silicon)**: `--features mac-aarch` (Metal + CoreML)
+- **macOS (Intel)**: `--features mac-x86_64` (Metal)
 - **Windows**: `--features windows` (Vulkan + DirectML)
 - **Linux**: `--features linux` (Vulkan)
 

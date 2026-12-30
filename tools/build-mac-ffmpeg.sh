@@ -47,4 +47,5 @@ if otool -L ffmpeg | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/)'; 
 fi
 mkdir -p "$(dirname "$out")"
 install -m 755 ffmpeg "$out"
+cp COPYING.LGPLv2.1 "$(dirname "$out")/FFmpeg-LGPL-2.1.txt"
 echo "OK  $("$out" -version | head -1) -> $out"

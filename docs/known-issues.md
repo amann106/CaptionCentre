@@ -48,6 +48,13 @@ Found an issue that is not listed here? Report it at https://github.com/amann106
 
 ## CaptionCentre-specific
 
+### The Mac version has not been tested with DaVinci Resolve
+- **Tested automatically on Macs:** installing, opening, transcribing, and CaptionCentre's side of the connection to
+  Resolve.
+- **Not tested:** anything inside Resolve on a Mac, such as exporting the timeline audio and placing captions.
+- The Resolve version from the **Mac App Store** may block the connection. If CaptionCentre can't connect, try the
+  Resolve version from the Blackmagic Design website.
+
 ### Empty caption track can stay after "Remove existing captions"
 - **What happens:** after the old captions are removed, Resolve sometimes still lists one item on the emptied track
   (no name, no position), so CaptionCentre does not delete the track. The new captions still go on that track, so

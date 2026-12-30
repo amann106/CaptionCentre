@@ -1,6 +1,6 @@
 # CaptionCentre: install and use guide
 
-CaptionCentre makes subtitles from the speech in your DaVinci Resolve timeline and places the subtitles on the timeline as captions. Everything runs on your own PC. No account is needed, and no audio is sent anywhere.
+CaptionCentre makes subtitles from the speech in your DaVinci Resolve timeline and places the subtitles on the timeline as captions. Everything runs on your own computer. No account is needed, and no audio is sent anywhere.
 
 This guide covers:
 
@@ -16,9 +16,9 @@ This guide covers:
 
 ## What you need
 
-- **A Windows PC** (64-bit Windows 10 or Windows 11).
+- **A Windows PC** (64-bit Windows 10 or Windows 11), **or a Mac** (macOS 13.4 or later). The Mac version is a beta: it has not been tested with DaVinci Resolve on a Mac yet.
 - **DaVinci Resolve 21.2.** The free version is fine.
-- **Up-to-date graphics drivers** from NVIDIA, AMD or Intel. CaptionCentre needs a file called `vulkan-1.dll`, which is installed together with your graphics drivers. If CaptionCentre will not start, updating the graphics drivers usually fixes the problem.
+- **On Windows, up-to-date graphics drivers** from NVIDIA, AMD or Intel. CaptionCentre needs a file called `vulkan-1.dll`, which is installed together with your graphics drivers. If CaptionCentre will not start, updating the graphics drivers usually fixes the problem.
 - **About 2 GB of free disk space and an internet connection** for the first run. CaptionCentre downloads its speech model once (see [First launch](#first-launch)). After that download, CaptionCentre works offline.
 
 If you already have AutoSubs installed: CaptionCentre installs separately and does not change or remove AutoSubs. Both apps can be installed at the same time.
@@ -27,9 +27,13 @@ If you already have AutoSubs installed: CaptionCentre installs separately and do
 
 ## Download and install
 
+On a Mac, go to [Installing on a Mac](#installing-on-a-mac-beta).
+
+### Installing on Windows
+
 1. In your web browser, go to the CaptionCentre Releases page: <https://github.com/amann106/CaptionCentre/releases>
-2. Under the newest release, click **`CaptionCentre_1.0.0_x64-setup.exe`** to download the installer.
-3. Open your **Downloads** folder and double-click **`CaptionCentre_1.0.0_x64-setup.exe`**.
+2. Under the newest release, click **`CaptionCentre_1.0.1_x64-setup.exe`** to download the installer.
+3. Open your **Downloads** folder and double-click **`CaptionCentre_1.0.1_x64-setup.exe`**.
 4. Windows may show a blue window titled **"Windows protected your PC"**. This window appears because the installer is not signed with a paid certificate. To continue:
    1. In the "Windows protected your PC" window, click **More info**.
    2. In the same window, click **Run anyway**.
@@ -53,6 +57,24 @@ If Smart App Control is **On**, Windows will not run any app that is not signed,
 
 Think about the second option before choosing it. Smart App Control is a security feature. On some versions of Windows, once Smart App Control is turned off, it can only be turned back on by resetting or reinstalling Windows. Recent Windows 11 updates allow Smart App Control to be turned back on from the same page, but check the Smart App Control page on your own PC before relying on that.
 
+### Installing on a Mac (beta)
+
+**Download the right file.** Click the Apple menu (top left of the screen) > **About This Mac**. Then, on the [Releases page](https://github.com/amann106/CaptionCentre/releases), download:
+
+- **`CaptionCentre_1.0.1_Mac-Apple-Silicon.pkg`** if About This Mac shows **Chip: Apple M1** (or M2, M3 and so on).
+- **`CaptionCentre_1.0.1_Mac-Intel.pkg`** if About This Mac shows an **Intel** processor.
+
+**Allow the installer.** The first time, macOS blocks the installer:
+
+1. Double-click the `.pkg` file. macOS says it can't check the file. Click **Done** (not **Move to Trash**).
+2. Open the Apple menu > **System Settings** > **Privacy & Security**.
+3. Scroll down to **Security**. Next to the message about CaptionCentre, click **Open Anyway**. The button is only there for about an hour after step 1.
+4. Confirm with **Open Anyway** and enter your Mac password. The installer opens.
+5. Follow the installer's steps. The installer puts CaptionCentre in the **Applications** folder and adds **CaptionCentre** to Resolve's **Workspace > Scripts** menu.
+6. If DaVinci Resolve was open, close it and open it again.
+
+Apple shows this warning because CaptionCentre is not registered with Apple's paid developer programme. Only do this for a file you downloaded from the CaptionCentre Releases page. Apple's own page about this: [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/mh40616/mac).
+
 ---
 
 ## First launch
@@ -66,7 +88,7 @@ Think about the second option before choosing it. Smart App Control is a securit
    - If the download fails, the card offers **Retry** and **Later**. Clicking **Later** means the speech model downloads the first time you make subtitles instead.
    - When the download finishes, the card says **Whisper Large Turbo is ready** and then disappears.
 
-You can also open CaptionCentre from the Windows Start menu to make subtitles from an audio or video file without Resolve. This guide covers the Resolve way.
+You can also open CaptionCentre from the Windows Start menu, or the Applications folder on a Mac, to make subtitles from an audio or video file without Resolve. This guide covers the Resolve way.
 
 ---
 
@@ -130,6 +152,8 @@ The captions are part of the video track, so the captions appear in the rendered
 
 ## Uninstalling
 
+### On Windows
+
 1. Open Windows **Settings** (Start menu > **Settings**).
 2. In Settings, click **Apps**, then **Installed apps**.
 3. Find **CaptionCentre** in the list, click the **...** button next to CaptionCentre, and click **Uninstall**.
@@ -140,6 +164,14 @@ The captions are part of the video track, so the captions appear in the rendered
 
 The uninstaller also removes the **CaptionCentre** entry from Resolve's **Workspace > Scripts** menu and stops CaptionCentre starting with Windows. Uninstalling CaptionCentre does not affect AutoSubs or DaVinci Resolve.
 
+### On a Mac
+
+1. Quit CaptionCentre, then drag **CaptionCentre** from the **Applications** folder to the Trash.
+2. In Finder, click **Go** > **Go to Folder**, paste each of these lines in turn, and move the item it shows to the Trash:
+   - `~/Library/LaunchAgents/com.captioncentre.app.resolve-launcher.plist` (starts CaptionCentre's Resolve helper when you log in)
+   - `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/CaptionCentre.lua` (the Resolve menu entry)
+   - `~/Library/Application Support/com.captioncentre.app` (your settings, saved subtitles and logs; skip this one to keep them)
+
 ---
 
 ## If something goes wrong
@@ -148,20 +180,20 @@ The uninstaller also removes the **CaptionCentre** entry from Resolve's **Worksp
 
 1. In the error window, click **Copy Logs & Report**. CaptionCentre copies its log to your clipboard and opens the CaptionCentre "new issue" page on GitHub in your web browser.
 2. On the GitHub page, describe what you were doing when the error happened.
-3. Paste the copied log (press **Ctrl+V**) into the issue.
+3. Paste the copied log (press **Ctrl+V**, or **Command+V** on a Mac) into the issue.
 4. Submit the issue.
 
 You need a free GitHub account to submit an issue. The issues page is <https://github.com/amann106/CaptionCentre/issues>.
 
 ### Finding the log files yourself
 
-CaptionCentre keeps its log files in this folder:
+On Windows, CaptionCentre keeps its log files in this folder (on a Mac: `~/Library/Application Support/com.captioncentre.app/logs`):
 
 ```
 %LOCALAPPDATA%\com.captioncentre.app\logs\
 ```
 
-To open the log folder:
+To open the log folder on Windows:
 
 1. Press **Windows key + R**. The Run box opens.
 2. Paste `%LOCALAPPDATA%\com.captioncentre.app\logs` into the Run box and press **Enter**.
@@ -170,7 +202,7 @@ You can also open the log folder from inside CaptionCentre: click the **logs/** 
 
 ### Common problems
 
-- **CaptionCentre does not start at all:** update your graphics drivers (see [What you need](#what-you-need)).
-- **CaptionCentre is not in Resolve's Workspace > Scripts menu:** close Resolve, open CaptionCentre once from the Start menu, then open Resolve again.
+- **CaptionCentre does not start at all (Windows):** update your graphics drivers (see [What you need](#what-you-need)).
+- **CaptionCentre is not in Resolve's Workspace > Scripts menu:** close Resolve, open CaptionCentre once from the Start menu (or the Applications folder on a Mac), then open Resolve again.
 - **CaptionCentre does not show your timeline:** make sure a project and a timeline are open in Resolve, then click **Workspace > Scripts > CaptionCentre** again.
 - **Words are missing from the subtitles:** in the Options row, click the **Advanced Options** button (the button with sliders, at the right end of the Options row) and turn off **Speech Detection**, then click **Generate** again.

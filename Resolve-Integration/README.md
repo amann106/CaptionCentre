@@ -241,13 +241,13 @@ not work on Resolve 21.2, where `comp:Paste` adds nothing.
 
 ## Paths (Windows)
 
-CaptionCentre is Windows-only, so these are the paths that matter:
+The paths on Windows, where the Resolve side is tested:
 
 - App data and mailbox: `%LOCALAPPDATA%\com.captioncentre.app\resolve-bridge`
 - Scripts: `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\` (holds `CaptionCentre.lua`, `CaptionCentre (Dev).lua` and the template build script)
 - Windows paths from `os.getenv` are ANSI-codepage bytes, which is what `fusion:OpenFile` expects. Do not convert them.
 
-The macOS and Linux paths in `resolve_bridge.rs` and `setup-resolve-dev.js` are left over from upstream and are not tested here.
+The macOS paths are in `resolve_bridge.rs` and are checked by `Mac-Package/test-install.sh`, without Resolve. The Linux paths are left over from upstream and not tested.
 
 ## API Reference
 

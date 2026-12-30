@@ -2,7 +2,7 @@
 
 > **Note:** This document is primarily intended for AI agents working on the CaptionCentre codebase. For general documentation, see the [main README](README.md), [Contributing Guide](CONTRIBUTING.md), or [App README](AutoSubs-App/README.md).
 
-CaptionCentre (a Windows-only fork of [AutoSubs](https://github.com/tmoroney/auto-subs), MIT; the `AutoSubs-App/` folder keeps its upstream name) is a local-first desktop application that generates accurate, timestamped, and speaker-labeled subtitles from audio or video files. It runs standalone or integrates directly with DaVinci Resolve through a local file-mailbox bridge.
+CaptionCentre (a Windows and macOS (beta) fork of [AutoSubs](https://github.com/tmoroney/auto-subs), MIT; the `AutoSubs-App/` folder keeps its upstream name) is a local-first desktop application that generates accurate, timestamped, and speaker-labeled subtitles from audio or video files. It runs standalone or integrates directly with DaVinci Resolve through a local file-mailbox bridge.
 
 ---
 
@@ -35,7 +35,7 @@ flowchart TD
 
 ### 2. Local AI Execution & Cargo Features
 * **Engines**: Transcription is handled by `whisper-rs` (C++ bindings) and `transcribe-rs` (ONNX via `ort` for Moonshine/Parakeet). Diarization is a custom Pyannote port in Rust ([diarize](AutoSubs-App/src-tauri/crates/diarize)).
-* **Platform Features** (the macOS and Linux features and commands below are inherited from AutoSubs, unsupported in CaptionCentre): Acceleration requires explicit Cargo features during compile-time:
+* **Platform Features** (macOS is built and tested only by `.github/workflows/mac-build.yml`, never with Resolve; Linux is inherited from AutoSubs and unsupported): Acceleration requires explicit Cargo features during compile-time:
   * **macOS (Apple Silicon)**: `--features mac-aarch` (Metal + CoreML).
   * **Windows**: `--features windows` (Vulkan + DirectML).
   * **Linux**: `--features linux` (Vulkan).

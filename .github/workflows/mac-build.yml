@@ -25,9 +25,12 @@ jobs:
           - runner: macos-26
             features: mac-aarch
             name: Apple-Silicon
+            cargo_args: --locked
           - runner: macos-26-intel
             features: mac-x86_64
             name: Intel
+            # Not --locked: fetch-mac-intel-onnx.sh swaps in a patched `ort`.
+            tauri_args: --config src-tauri/tauri.macos-intel.conf.json
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
@@ -64,22 +67,32 @@ jobs:
           xcodebuild -version; rustc --version; sysctl -n machdep.cpu.brand_string
           brew install luajit nasm
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Saved even when a later step fails, so a retry doesn't start over.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            AutoSubs-App/src-tauri/binaries
+          path: AutoSubs-App/src-tauri/binaries
           key: ffmpeg-${{ matrix.runner }}-${{ hashFiles('tools/build-mac-ffmpeg.sh') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
             target-mac
-          key: cargo-${{ matrix.runner }}-${{ hashFiles('AutoSubs-App/src-tauri/Cargo.lock', 'AutoSubs-App/src-tauri/.cargo/config.macos.toml') }}
+          key: cargo-${{ matrix.runner }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: cargo-${{ matrix.runner }}-
 
       - name: Build ffmpeg (LGPL, from ffmpeg.org)
         run: |
           ls AutoSubs-App/src-tauri/binaries/ffmpeg-*-apple-darwin 2>/dev/null || bash tools/build-mac-ffmpeg.sh
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: AutoSubs-App/src-tauri/binaries
+          key: ffmpeg-${{ matrix.runner }}-${{ hashFiles('tools/build-mac-ffmpeg.sh') }}
+
+      - name: Fetch ONNX Runtime (Intel)
+        if: matrix.name == 'Intel'
+        run: bash tools/fetch-mac-intel-onnx.sh
 
       - name: Frontend and Lua tests
         working-directory: AutoSubs-App
@@ -91,15 +104,9 @@ jobs:
           luajit tests/mock_resolve_test.lua | grep -q ' 0 failed'
           python3 -I tests/bridge_harness/run_bridge_test.py "$(which luajit)"
 
-      - name: Rust tests
-        working-directory: AutoSubs-App/src-tauri
-        # transcribe_audio_smoke needs a local recording; test-install.sh
-        # transcribes with the installed app instead.
-        run: cargo test --release --locked --no-default-features --features ${{ matrix.features }} -p captioncentre -- --skip transcribe_audio_smoke
-
       - name: Build the app
         working-directory: AutoSubs-App
-        run: npm run tauri build -- --bundles app -- --locked --no-default-features --features ${{ matrix.features }}
+        run: npm run tauri build -- --bundles app ${{ matrix.tauri_args }} -- ${{ matrix.cargo_args }} --no-default-features --features ${{ matrix.features }}
 
       - name: Build the installer
         run: |
@@ -115,9 +122,6 @@ jobs:
           path: dist-mac/
 
       - name: Install and test it
-        env:
-          # The model CaptionCentre downloads by default.
-          EXTRA_CLI_ARGS: --model large-v3-turbo
         run: bash Mac-Package/test-install.sh dist-mac/*.pkg test-results
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -125,3 +129,21 @@ jobs:
         with:
           name: test-results-${{ matrix.name }}
           path: test-results/
+
+      - name: Rust tests
+        if: ${{ !cancelled() }}
+        working-directory: AutoSubs-App/src-tauri
+        # The two transcribe_audio_* tests need local recordings that are not
+        # in the repository; test-install.sh covers the same ground.
+        run: >-
+          cargo test --release ${{ matrix.cargo_args }} --no-default-features
+          --features ${{ matrix.features }} -p captioncentre -- --skip transcribe_audio_
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            target-mac
+          key: cargo-${{ matrix.runner }}-${{ github.run_id }}-${{ github.run_attempt }}
