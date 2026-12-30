@@ -21,18 +21,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-26 was full for hours at a time; Xcode 26 is on macos-15 too.
-          - runner: macos-15
-            xcode: /Applications/Xcode_26.3.app
+          # Both are built on the Intel runners: GitHub's Apple Silicon ones
+          # were full for hours, and Xcode builds for either chip.
+          - name: Apple-Silicon
+            arch: arm64
+            target: aarch64-apple-darwin
             features: mac-aarch
-            name: Apple-Silicon
             cargo_args: --locked
-          - runner: macos-26-intel
+          - name: Intel
+            arch: x86_64
+            target: x86_64-apple-darwin
             features: mac-x86_64
-            name: Intel
             # Not --locked: fetch-mac-intel-onnx.sh swaps in a patched `ort`.
             tauri_args: --config src-tauri/tauri.macos-intel.conf.json
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26-intel
     timeout-minutes: 120
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target-mac
@@ -48,11 +50,6 @@ jobs:
 
       - name: Configure toolchain
         run: |
-          xcode="${{ matrix.xcode }}"
-          if [ -n "$xcode" ]; then
-            export DEVELOPER_DIR="$xcode/Contents/Developer"
-            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          fi
           # The macOS 26 SDK gives the title bar its current layout; the app
           # still runs on macOS 13.3 and later (deployment target).
           {
@@ -61,7 +58,7 @@ jobs:
             echo "CC=$(xcrun -f clang)"
             echo "CXX=$(xcrun -f clang++)"
           } >> "$GITHUB_ENV"
-          if [ "$(uname -m)" = arm64 ]; then
+          if [ "${{ matrix.arch }}" = arm64 ]; then
             # M1 has no i8mm instructions; keep the compiler and ggml off them.
             {
               echo "CFLAGS=-U__ARM_FEATURE_MATMUL_INT8"
@@ -71,30 +68,33 @@ jobs:
           fi
           cp AutoSubs-App/src-tauri/.cargo/config.macos.toml AutoSubs-App/src-tauri/.cargo/config.toml
           xcodebuild -version; rustc --version; sysctl -n machdep.cpu.brand_string
+          rustup target add ${{ matrix.target }}
           brew install luajit nasm
 
       # Saved even when a later step fails, so a retry doesn't start over.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: AutoSubs-App/src-tauri/binaries
-          key: ffmpeg-${{ matrix.runner }}-${{ hashFiles('tools/build-mac-ffmpeg.sh') }}
+          key: ffmpeg-${{ matrix.arch }}-${{ hashFiles('tools/build-mac-ffmpeg.sh') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             target-mac
-          key: cargo-${{ matrix.runner }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: cargo-${{ matrix.runner }}-
+          key: cargo-${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            cargo-${{ matrix.name }}-
+            cargo-macos-26-intel-
 
       - name: Build ffmpeg (LGPL, from ffmpeg.org)
         run: |
-          ls AutoSubs-App/src-tauri/binaries/ffmpeg-*-apple-darwin 2>/dev/null || bash tools/build-mac-ffmpeg.sh
+          ls AutoSubs-App/src-tauri/binaries/ffmpeg-${{ matrix.target }} 2>/dev/null || bash tools/build-mac-ffmpeg.sh ${{ matrix.arch }}
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         continue-on-error: true
         with:
           path: AutoSubs-App/src-tauri/binaries
-          key: ffmpeg-${{ matrix.runner }}-${{ hashFiles('tools/build-mac-ffmpeg.sh') }}
+          key: ffmpeg-${{ matrix.arch }}-${{ hashFiles('tools/build-mac-ffmpeg.sh') }}
 
       - name: Fetch ONNX Runtime (Intel)
         if: matrix.name == 'Intel'
@@ -112,13 +112,13 @@ jobs:
 
       - name: Build the app
         working-directory: AutoSubs-App
-        run: npm run tauri build -- --bundles app ${{ matrix.tauri_args }} -- ${{ matrix.cargo_args }} --no-default-features --features ${{ matrix.features }}
+        run: npm run tauri build -- --bundles app --target ${{ matrix.target }} ${{ matrix.tauri_args }} -- ${{ matrix.cargo_args }} --no-default-features --features ${{ matrix.features }}
 
       - name: Build the installer
         run: |
           version="$(node -p "require('./AutoSubs-App/src-tauri/tauri.conf.json').version")"
           mkdir -p dist-mac
-          bash Mac-Package/build-pkg.sh target-mac/release/bundle/macos/CaptionCentre.app "$version" \
+          bash Mac-Package/build-pkg.sh target-mac/${{ matrix.target }}/release/bundle/macos/CaptionCentre.app "$version" \
             "dist-mac/CaptionCentre_${version}_Mac-${{ matrix.name }}.pkg"
           (cd dist-mac && shasum -a 256 *.pkg | tee "CaptionCentre_${version}_Mac-${{ matrix.name }}.pkg.sha256" && ls -l)
 
@@ -127,22 +127,13 @@ jobs:
           name: CaptionCentre-Mac-${{ matrix.name }}
           path: dist-mac/
 
-      - name: Install and test it
-        run: bash Mac-Package/test-install.sh dist-mac/*.pkg test-results
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: test-results-${{ matrix.name }}
-          path: test-results/
-
       - name: Rust tests
-        if: ${{ !cancelled() }}
+        if: matrix.arch == 'x86_64' # this runner can't run Apple Silicon code
         working-directory: AutoSubs-App/src-tauri
         # The two transcribe_audio_* tests need local recordings that are not
         # in the repository; test-install.sh covers the same ground.
         run: >-
-          cargo test --release ${{ matrix.cargo_args }} --no-default-features
+          cargo test --release --target ${{ matrix.target }} ${{ matrix.cargo_args }} --no-default-features
           --features ${{ matrix.features }} -p captioncentre -- --skip transcribe_audio_
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -152,4 +143,35 @@ jobs:
           path: |
             ~/.cargo/registry
             target-mac
-          key: cargo-${{ matrix.runner }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: cargo-${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  test:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Apple-Silicon
+            runner: macos-15
+          - name: Intel
+            runner: macos-26-intel
+    name: test (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: CaptionCentre-Mac-${{ matrix.name }}
+          path: dist-mac
+      - run: brew install luajit
+      - name: Install and test it
+        run: bash Mac-Package/test-install.sh dist-mac/*.pkg test-results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-results-${{ matrix.name }}
+          path: test-results/
