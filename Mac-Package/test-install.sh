@@ -60,12 +60,21 @@ transcribe --model tiny.en --diarize -f text # speaker labels, ONNX Runtime
 check "speaker label present" grep -q "Speaker 1" "$out/cli--model_tiny.en_--diarize_-f_text.txt"
 
 echo "== Resolve bridge, using the installed script"
-check "bridge talks to the installed script" python3 -I "$repo/AutoSubs-App/tests/bridge_harness/run_bridge_test.py" "$(which luajit)" "$script"
+# The helper would open the app, which then answers instead of the test client.
+pkill -f -- --resolve-watcher; sleep 1
+harness="$repo/AutoSubs-App/tests/bridge_harness"
+check "bridge talks to the installed script" python3 -I "$harness/run_bridge_test.py" "$(which luajit)" "$script"
 
-echo "== app window"
-# The bridge test wrote a launch request, as clicking Workspace > Scripts >
-# CaptionCentre does: the helper must open the app by itself.
-check "helper opens the app when the Resolve script runs" wait_for 30 gui_running
+echo "== clicking the Resolve menu entry opens the app and connects"
+# Runs the installed script with a stand-in for Resolve, as Workspace > Scripts
+# > CaptionCentre does. The helper must open the app, and the app must connect.
+"$bin" --resolve-watcher >/dev/null 2>&1 &
+sleep 3
+cat "$harness/mock_resolve_env.lua" "$script" > "$out/as-resolve.lua"
+luajit "$out/as-resolve.lua" > "$out/bridge.log" 2>&1 &
+bridge=$!
+check "helper opens the app" wait_for 30 gui_running
+check "app connects to the script" wait_for 30 grep -q "Server\] GetVersion" "$out/bridge.log"
 sleep 20
 screencapture -x "$out/app.png" || true
 check "app stays open" gui_running
@@ -73,6 +82,7 @@ osascript -e 'tell application id "com.captioncentre.app" to quit' || true
 sleep 3
 open "$app"; check "opens from Finder" wait_for 20 gui_running
 sleep 5; screencapture -x "$out/app2.png" || true
+kill "$bridge" 2>/dev/null; cat "$out/bridge.log"
 pkill -f "$bin" || true
 cp -R "$data/logs" "$out/app-logs" 2>/dev/null || true
 cp "$HOME/Library/Logs/DiagnosticReports/"*aptioncentre* "$out/" 2>/dev/null && { echo "FAIL  crash report found"; fail=1; }
