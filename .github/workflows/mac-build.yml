@@ -13,8 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mac-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: mac-build-${{ github.sha }}
 
 jobs:
   build:
@@ -22,7 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          # macos-26 was full for hours at a time; Xcode 26 is on macos-15 too.
+          - runner: macos-15
+            xcode: /Applications/Xcode_26.3.app
             features: mac-aarch
             name: Apple-Silicon
             cargo_args: --locked
@@ -47,6 +48,11 @@ jobs:
 
       - name: Configure toolchain
         run: |
+          xcode="${{ matrix.xcode }}"
+          if [ -n "$xcode" ]; then
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           # The macOS 26 SDK gives the title bar its current layout; the app
           # still runs on macOS 13.3 and later (deployment target).
           {
