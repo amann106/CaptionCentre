@@ -167,18 +167,25 @@ export async function getTemplates(force = false): Promise<Template[]> {
   return Array.isArray(data) ? data : [];
 }
 
-/** Caption clips already on the current timeline, per video track. */
+/** Caption clips already in the section a transcript covers, per video track. */
 export interface TimelineCaptions {
   hasCaptions: boolean;
   total: number;
   tracks: Array<{ index: number; name: string; count: number }>;
+  /** The section is the whole timeline (no In/Out points were used). */
+  wholeTimeline: boolean;
+  /**
+   * Ask even when the user chose "Always replace": the section is the whole
+   * timeline, or it was guessed from the captions (older/imported transcript).
+   */
+  mustAsk: boolean;
   error?: string;
 }
 
 /**
- * The answer to "Remove the previous captions?": "remove" deletes every
- * caption clip on the timeline (and tracks that leaves empty) first, "keep"
- * puts the new captions on a new top track. null when there were none.
+ * The answer to "Remove the previous captions?": "remove" deletes the
+ * caption clips in the transcript's section (and tracks that leaves empty)
+ * first, "keep" puts the new captions on the first free track. null when there were none.
  */
 export type CaptionMode = 'remove' | 'keep' | null;
 
@@ -243,13 +250,18 @@ export interface GeneratePreviewResult {
   fontSwap?: FontSwapInfo | null;
 }
 
-export async function findTimelineCaptions(): Promise<TimelineCaptions> {
-  const data = await callResolve({ func: 'FindTimelineCaptions' });
+export async function findTimelineCaptions(filename: string): Promise<TimelineCaptions> {
+  // The Rust bridge attaches the file's contents, which hold the section.
+  const filePath = await getSubtitleDocumentPath(filename);
+  const data = await callResolve({ func: 'FindTimelineCaptions', filePath });
   throwIfError(data, 'FindTimelineCaptions');
   return {
     hasCaptions: Boolean(data?.hasCaptions),
     total: Number(data?.total) || 0,
     tracks: Array.isArray(data?.tracks) ? data.tracks : [],
+    wholeTimeline: data?.wholeTimeline === true,
+    // Anything but a clear "false" asks: the safe side.
+    mustAsk: data?.mustAsk !== false,
   };
 }
 

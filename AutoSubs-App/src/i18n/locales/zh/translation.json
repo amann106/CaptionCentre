@@ -6,6 +6,13 @@
       "title": "GPU 加速",
       "description": "利用 GPU 进行更快的转录"
     },
+    "existingCaptions": {
+      "title": "现有字幕",
+      "description": "当发送的片段中已有字幕时。",
+      "ask": "每次询问",
+      "keep": "始终保留",
+      "replace": "始终替换"
+    },
     "dtw": {
       "title": "Whisper 单词时间优化",
       "description": "提升 Whisper 模型的单词级时间精度",
@@ -653,10 +660,14 @@
     },
     "removePrevious": {
       "title": "删除之前的字幕吗？",
-      "body": "此时间线上已有字幕：{{tracks}}。",
-      "trackCount_one": "{{track}}（{{count}} 条字幕）",
-      "trackCount_other": "{{track}}（{{count}} 条字幕）",
+      "bodySection_one": "此片段中已有 {{count}} 条字幕（{{tracks}}）。",
+      "bodySection_other": "此片段中已有 {{count}} 条字幕（{{tracks}}）。",
+      "bodyTimeline_one": "此时间线上已有 {{count}} 条字幕（{{tracks}}）。",
+      "bodyTimeline_other": "此时间线上已有 {{count}} 条字幕（{{tracks}}）。",
       "checkbox": "删除现有字幕",
+      "dontAskAgain": "不再询问",
+      "rememberReplace": "此片段中的字幕将始终被替换。清空整个时间线之前仍会询问。可在设置中更改。",
+      "rememberKeep": "现有字幕将始终保留。可在设置中更改。",
       "send": "发送"
     },
     "preset": {

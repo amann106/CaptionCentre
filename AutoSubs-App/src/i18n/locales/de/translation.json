@@ -6,6 +6,13 @@
       "title": "GPU-Beschleunigung",
       "description": "GPU für schnellere Transkription verwenden"
     },
+    "existingCaptions": {
+      "title": "Vorhandene Untertitel",
+      "description": "Wenn der gesendete Abschnitt bereits Untertitel enthält.",
+      "ask": "Jedes Mal fragen",
+      "keep": "Immer behalten",
+      "replace": "Immer ersetzen"
+    },
     "dtw": {
       "title": "Whisper-Wortoptimierung",
       "description": "Genauere Wort-Timings bei Whisper-Modellen",
@@ -653,10 +660,14 @@
     },
     "removePrevious": {
       "title": "Vorherige Untertitel entfernen?",
-      "body": "Diese Timeline hat bereits Untertitel auf {{tracks}}.",
-      "trackCount_one": "{{track}} ({{count}} Untertitel)",
-      "trackCount_other": "{{track}} ({{count}} Untertitel)",
+      "bodySection_one": "In diesem Abschnitt gibt es bereits {{count}} Untertitel ({{tracks}}).",
+      "bodySection_other": "In diesem Abschnitt gibt es bereits {{count}} Untertitel ({{tracks}}).",
+      "bodyTimeline_one": "Auf dieser Timeline gibt es bereits {{count}} Untertitel ({{tracks}}).",
+      "bodyTimeline_other": "Auf dieser Timeline gibt es bereits {{count}} Untertitel ({{tracks}}).",
       "checkbox": "Vorhandene Untertitel entfernen",
+      "dontAskAgain": "Nicht mehr fragen",
+      "rememberReplace": "Untertitel im Abschnitt werden immer ersetzt. Bevor eine ganze Timeline geleert wird, wirst du weiterhin gefragt. In den Einstellungen änderbar.",
+      "rememberKeep": "Vorhandene Untertitel bleiben immer erhalten. In den Einstellungen änderbar.",
       "send": "Senden"
     },
     "preset": {

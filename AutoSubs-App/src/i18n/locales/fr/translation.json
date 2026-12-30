@@ -6,6 +6,13 @@
       "title": "Accélération GPU",
       "description": "Utiliser le GPU pour une transcription plus rapide"
     },
+    "existingCaptions": {
+      "title": "Sous-titres existants",
+      "description": "Quand la section envoyée contient déjà des sous-titres.",
+      "ask": "Toujours demander",
+      "keep": "Toujours conserver",
+      "replace": "Toujours remplacer"
+    },
     "dtw": {
       "title": "Affinage des mots Whisper",
       "description": "Améliore le minutage par mot des modèles Whisper",
@@ -653,10 +660,14 @@
     },
     "removePrevious": {
       "title": "Supprimer les sous-titres précédents ?",
-      "body": "Cette timeline contient déjà des sous-titres sur {{tracks}}.",
-      "trackCount_one": "{{track}} ({{count}} sous-titre)",
-      "trackCount_other": "{{track}} ({{count}} sous-titres)",
+      "bodySection_one": "Il y a déjà {{count}} sous-titre dans cette section ({{tracks}}).",
+      "bodySection_other": "Il y a déjà {{count}} sous-titres dans cette section ({{tracks}}).",
+      "bodyTimeline_one": "Il y a déjà {{count}} sous-titre sur cette timeline ({{tracks}}).",
+      "bodyTimeline_other": "Il y a déjà {{count}} sous-titres sur cette timeline ({{tracks}}).",
       "checkbox": "Supprimer les sous-titres existants",
+      "dontAskAgain": "Ne plus demander",
+      "rememberReplace": "Les sous-titres de la section seront toujours remplacés. Une confirmation sera toujours demandée avant de vider une timeline entière. Modifiable dans les paramètres.",
+      "rememberKeep": "Les sous-titres existants seront toujours conservés. Modifiable dans les paramètres.",
       "send": "Envoyer"
     },
     "preset": {

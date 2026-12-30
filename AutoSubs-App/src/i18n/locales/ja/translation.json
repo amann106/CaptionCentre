@@ -465,6 +465,13 @@
       "description": "GPUを使用して高速な文字起こし",
       "title": "GPU アクセラレーション"
     },
+    "existingCaptions": {
+      "title": "既存の字幕",
+      "description": "送信する範囲に既に字幕がある場合の動作。",
+      "ask": "毎回確認する",
+      "keep": "常に残す",
+      "replace": "常に置き換える"
+    },
     "reset": {
       "button": "設定をリセット",
       "confirm": "すべての設定（文字起こし設定を含む）をリセットしてもよろしいですか？この操作は元に戻せません。",
@@ -653,10 +660,14 @@
     },
     "removePrevious": {
       "title": "以前の字幕を削除しますか？",
-      "body": "このタイムラインには既に字幕があります: {{tracks}}。",
-      "trackCount_one": "{{track}}（{{count}} 件）",
-      "trackCount_other": "{{track}}（{{count}} 件）",
+      "bodySection_one": "この範囲には既に字幕が {{count}} 件あります（{{tracks}}）。",
+      "bodySection_other": "この範囲には既に字幕が {{count}} 件あります（{{tracks}}）。",
+      "bodyTimeline_one": "このタイムラインには既に字幕が {{count}} 件あります（{{tracks}}）。",
+      "bodyTimeline_other": "このタイムラインには既に字幕が {{count}} 件あります（{{tracks}}）。",
       "checkbox": "既存の字幕を削除",
+      "dontAskAgain": "今後は確認しない",
+      "rememberReplace": "範囲内の字幕は常に置き換えられます。タイムライン全体を消去する場合は引き続き確認します。設定で変更できます。",
+      "rememberKeep": "既存の字幕は常に残します。設定で変更できます。",
       "send": "送信"
     },
     "preset": {

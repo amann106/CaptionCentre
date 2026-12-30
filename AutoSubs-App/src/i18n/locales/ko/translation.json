@@ -465,6 +465,13 @@
       "description": "GPU를 사용하여 빠른 자막 생성",
       "title": "GPU 가속"
     },
+    "existingCaptions": {
+      "title": "기존 자막",
+      "description": "보내는 구간에 이미 자막이 있을 때의 동작입니다.",
+      "ask": "매번 묻기",
+      "keep": "항상 유지",
+      "replace": "항상 교체"
+    },
     "reset": {
       "button": "설정 초기화",
       "confirm": "자막 설정을 포함한 모든 설정을 초기화하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
@@ -653,10 +660,14 @@
     },
     "removePrevious": {
       "title": "이전 자막을 삭제할까요?",
-      "body": "이 타임라인에 이미 자막이 있습니다: {{tracks}}.",
-      "trackCount_one": "{{track}} (자막 {{count}}개)",
-      "trackCount_other": "{{track}} (자막 {{count}}개)",
+      "bodySection_one": "이 구간에 이미 자막 {{count}}개가 있습니다({{tracks}}).",
+      "bodySection_other": "이 구간에 이미 자막 {{count}}개가 있습니다({{tracks}}).",
+      "bodyTimeline_one": "이 타임라인에 이미 자막 {{count}}개가 있습니다({{tracks}}).",
+      "bodyTimeline_other": "이 타임라인에 이미 자막 {{count}}개가 있습니다({{tracks}}).",
       "checkbox": "기존 자막 삭제",
+      "dontAskAgain": "다시 묻지 않기",
+      "rememberReplace": "구간의 자막을 항상 교체합니다. 타임라인 전체를 지우기 전에는 계속 확인합니다. 설정에서 변경할 수 있습니다.",
+      "rememberKeep": "기존 자막을 항상 유지합니다. 설정에서 변경할 수 있습니다.",
       "send": "보내기"
     },
     "preset": {

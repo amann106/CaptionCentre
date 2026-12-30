@@ -309,6 +309,13 @@ local function req(segs, track, extra)
         subtitleData = transcript(segs),
     }
     if extra then for k, v in pairs(extra) do r[k] = v end end
+    -- Transcribed section in seconds; { from, to, wholeTimeline }.
+    local sec = extra and extra.section
+    if sec then
+        r.subtitleData.metadata = {
+            captionSection = { start = sec[1], ["end"] = sec[2], wholeTimeline = sec[3] == true },
+        }
+    end
     return r
 end
 
@@ -491,12 +498,14 @@ local function old_captions(track)
     }
 end
 
+local WHOLE = { 0, 120, true } -- the mock timeline is 120 s
+
 -- P1: only the user's video (and a footage clip with a Fusion Text+ on it)
 -- -> no captions, so the app sends without asking.
 do
     print("\n=== FindTimelineCaptions: none ===")
     scene(2, { { track = 2, 0, 48, comp = make_footage_fusion_comp() } })
-    local info = FindTimelineCaptions()
+    local info = FindTimelineCaptions(req({ { 0, 1 } }, "2", { section = WHOLE }))
     check(info.hasCaptions == false and info.total == 0 and #info.tracks == 0, "no captions found",
         tostring(info.total))
 end
@@ -505,7 +514,7 @@ end
 do
     print("\n=== FindTimelineCaptions: V2 ===")
     scene(2, old_captions(2))
-    local info = FindTimelineCaptions()
+    local info = FindTimelineCaptions(req({ { 0, 1 } }, "2", { section = WHOLE }))
     check(info.hasCaptions == true and info.total == 3, "3 captions found", tostring(info.total))
     check(#info.tracks == 1 and info.tracks[1].index == 2 and info.tracks[1].count == 3
         and info.tracks[1].name == "Video 2", "listed on Video 2",
@@ -521,7 +530,7 @@ do
     extra[#extra + 1] = { track = 3, 24 * 30, 24 * 31, comp = make_comp() } -- caption on V3
     extra[#extra + 1] = { track = 3, 24 * 40, 24 * 50 }                     -- other clip on V3
     scene(3, extra)
-    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "2", { captionMode = "remove" }))
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "2", { captionMode = "remove", section = WHOLE }))
     check(r and r.ok == true, "ok", tostring(r and r.error))
     check(r and r.captionsRemoved == 4, "4 caption clips removed", tostring(r and r.captionsRemoved))
     check(#tl.tracks == 2, "emptied V2 deleted, V3 kept (has another clip)", "tracks=" .. #tl.tracks)
@@ -561,7 +570,7 @@ do
         end
         return baseDelete(self, items, ripple)
     end
-    local r = AddSubtitles(req({ { 0, 1 } }, "2", { captionMode = "remove" }))
+    local r = AddSubtitles(req({ { 0, 1 } }, "2", { captionMode = "remove", section = WHOLE }))
     check(r and r.ok == true, "ok", tostring(r and r.error))
     local t2 = r and r.captionRemoval and r.captionRemoval.tracks[1]
     check(t2 and t2.itemsLeft == 0 and not tostring(t2.deleteTrackResult):find("^not"),
@@ -588,7 +597,7 @@ do
         end
         return list
     end
-    local r = AddSubtitles(req({ { 0, 1 } }, "2", { captionMode = "remove" }))
+    local r = AddSubtitles(req({ { 0, 1 } }, "2", { captionMode = "remove", section = WHOLE }))
     check(r and r.ok == true, "ok", tostring(r and r.error))
     local t2 = r and r.captionRemoval and r.captionRemoval.tracks[1]
     local lo = t2 and t2.leftovers and t2.leftovers[1]
@@ -604,7 +613,7 @@ end
 do
     print("\n=== remove: selected track has video ===")
     scene(2, old_captions(2))
-    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1", { captionMode = "remove" }))
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1", { captionMode = "remove", section = WHOLE }))
     check(r and r.ok == true, "ok", tostring(r and r.error))
     check(#tl.tracks == 2, "V2 deleted, one new track", "tracks=" .. #tl.tracks)
     check(#track_items(tl, 1) == 1 and has_item(1, 0, 24 * 60), "video on V1 untouched")
@@ -643,7 +652,7 @@ do
     print("\n=== remove: DeleteTrack does nothing, emptied V2 reused ===")
     scene(2, old_captions(2))
     function tl:DeleteTrack() return true end
-    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1", { captionMode = "remove" }))
+    local r = AddSubtitles(req({ { 0, 1 }, { 2, 3 } }, "1", { captionMode = "remove", section = WHOLE }))
     check(r and r.ok == true, "ok", tostring(r and r.error))
     check(r and r.captionsRemoved == 3, "3 old captions removed", tostring(r and r.captionsRemoved))
     local rep = r and r.captionRemoval
@@ -679,6 +688,117 @@ do
     check(r and r.ok == true, "ok", tostring(r and r.error))
     check(#tl.tracks == 3 and #track_items(tl, 2) == 2 and #track_items(tl, 3) == 0,
         "both on V2, V3 still empty, no new track", "tracks=" .. #tl.tracks)
+end
+
+-- S1-S9: only captions inside the transcribed section are found / removed.
+-- Captions on V2 (24 fps): 0-1 s, 9-11 s (crosses the 10 s edge), 12-13 s,
+-- 19.5-20.5 s (crosses the 20 s edge), 20.5-21.5 s, 50-51 s.
+local function long_captions()
+    local list = {}
+    for _, p in ipairs({ { 0, 24 }, { 216, 264 }, { 288, 312 }, { 468, 492 }, { 492, 516 }, { 1200, 1224 } }) do
+        list[#list + 1] = { track = 2, p[1], p[2], comp = make_comp() }
+    end
+    return list
+end
+local function own_title(tag)
+    local comp = make_comp()
+    comp.tools.CaptionCentre = nil
+    if tag then comp.tools.Template:SetData(tag, "tx-old") end
+    return comp
+end
+local SEC = { 10, 20 }
+
+do
+    print("\n=== section: only captions inside or crossing the edge are counted ===")
+    scene(2, long_captions())
+    local info = FindTimelineCaptions(req({ { 12, 13 } }, "2", { section = SEC }))
+    check(info.total == 3 and info.tracks[1].count == 3, "3 of 6 captions counted", tostring(info.total))
+    check(info.wholeTimeline == false and info.mustAsk == false, "saved section: may skip the question")
+    local none = FindTimelineCaptions(req({ { 32, 33 } }, "2", { section = { 30, 40 } }))
+    check(none.hasCaptions == false, "section without captions: nothing to ask", tostring(none.total))
+end
+
+do
+    print("\n=== section: remove leaves captions outside untouched ===")
+    scene(2, long_captions())
+    local r = AddSubtitles(req({ { 10, 14 }, { 15, 19 } }, "2", { captionMode = "remove", section = SEC }))
+    check(r and r.ok == true and r.captionsRemoved == 3, "3 removed", tostring(r and r.captionsRemoved))
+    check(has_item(2, 0, 24) and has_item(2, 492, 516) and has_item(2, 1200, 1224),
+        "captions outside kept", fmt_items(track_items(tl, 2)))
+    check(#tl.tracks == 2 and #track_items(tl, 2) == 5, "new captions fill the gap on V2, track kept",
+        fmt_items(track_items(tl, 2)))
+    check(#track_items(tl, 1) == 1, "video untouched")
+end
+
+do
+    print("\n=== section: batch delete misses one, captions outside still kept ===")
+    scene(2, long_captions())
+    local baseDelete, missed = tl.DeleteClips, false
+    function tl:DeleteClips(items, ripple)
+        if not missed and #items > 1 then
+            missed = true
+            local some = {}
+            for i = 1, #items - 1 do some[i] = items[i] end
+            return baseDelete(self, some, ripple)
+        end
+        return baseDelete(self, items, ripple)
+    end
+    AddSubtitles(req({ { 10, 14 }, { 15, 19 } }, "2", { captionMode = "remove", section = SEC }))
+    check(not has_item(2, 468, 492), "missed caption deleted on the recheck", fmt_items(track_items(tl, 2)))
+    check(has_item(2, 0, 24) and has_item(2, 492, 516) and has_item(2, 1200, 1224) and #tl.tracks == 2,
+        "captions outside kept", fmt_items(track_items(tl, 2)))
+end
+
+do
+    print("\n=== section: moving the In/Out points later changes nothing ===")
+    scene(2, long_captions())
+    tl.markInOut = { audio = { ["in"] = 0, out = 2879 } }
+    local info = FindTimelineCaptions(req({ { 12, 13 } }, "2", { section = SEC }))
+    check(info.total == 3, "still the transcribed section", tostring(info.total))
+end
+
+do
+    print("\n=== section: timeline that starts at 01:00:00:00 ===")
+    scene(2)
+    tl.startFrame, tl.endFrame = 86400, 86400 + 2880
+    for _, p in ipairs({ { 0, 24 }, { 288, 312 } }) do
+        table.insert(tl.tracks[2].items, { handle = make_item(86400 + p[1], 86400 + p[2], make_comp()) })
+    end
+    local info = FindTimelineCaptions(req({ { 12, 13 } }, "2", { section = SEC }))
+    check(info.total == 1, "offset by the start frame", tostring(info.total))
+end
+
+do
+    print("\n=== section: older transcript without one uses its captions' span ===")
+    scene(2, long_captions())
+    local info = FindTimelineCaptions(req({ { 12, 13 }, { 14, 16 } }, "2"))
+    check(info.total == 1 and info.wholeTimeline == false, "only the captions it overlaps", tostring(info.total))
+    check(info.mustAsk == true, "always asks, the section is a guess")
+end
+
+do
+    print("\n=== section: whole timeline always asks ===")
+    scene(2, long_captions())
+    local info = FindTimelineCaptions(req({ { 12, 13 } }, "2", { section = WHOLE }))
+    check(info.total == 6 and info.wholeTimeline and info.mustAsk, "6 captions, must ask", tostring(info.total))
+    local marked = FindTimelineCaptions(req({ { 12, 13 } }, "2", { section = { 0, 120 } }))
+    check(marked.wholeTimeline and marked.mustAsk, "In/Out points around everything count as whole")
+end
+
+do
+    print("\n=== own Text+ titles are never captions ===")
+    scene(3, {
+        { track = 2, 288, 312, comp = own_title() },
+        { track = 2, 336, 360, comp = own_title("CaptionCentreTranscriptId") },
+        { track = 2, 384, 408, comp = own_title("AutoSubsTranscriptId") },
+    })
+    local r = AddSubtitles(req({ { 12, 13 } }, "3", { captionMode = "remove", section = SEC }))
+    check(r and r.captionsRemoved == 2, "2 tagged Text+ captions removed", tostring(r and r.captionsRemoved))
+    check(has_item(2, 288, 312) and #track_items(tl, 2) == 1, "untagged title kept", fmt_items(track_items(tl, 2)))
+    local macro = own_title()
+    macro.tools.AutoSubs = make_tool()
+    scene(2, { { track = 2, 288, 312, comp = macro } })
+    check(FindTimelineCaptions(req({ { 12, 13 } }, "2", { section = SEC })).total == 1, "AutoSubs macro caption found")
 end
 
 -- ---------------------------------------------------------------------------
@@ -1066,6 +1186,28 @@ do
     local s = r.renderSettings or {}
     check(s.MarkIn == 86410 and s.MarkOut == 86500, "marks 10..100 render 86410-86500",
         tostring(s.MarkIn) .. "-" .. tostring(s.MarkOut))
+end
+
+-- The transcribed section goes back to the app untrimmed: In/Out 24..239 is
+-- 1-10 s even though the only audio clip covers 2-4 s.
+for _, case in ipairs({
+    { "inout", { audio = { ["in"] = 24, out = 239 } }, 1, 10, false },
+    { "inout", {}, 0, 100, true },
+    { "entire", { audio = { ["in"] = 24, out = 239 } }, 0, 100, true },
+}) do
+    local r = wire_render()
+    local res = run_export("section reported with the audio (" .. case[1] .. ")", r, {
+        timeline = { trackCount = 1, startFrame = 86400, endFrame = 86400 + 2400 },
+        clips = { { 86448, 86496 } },
+        range = case[1],
+        markInOut = case[2],
+    })
+    r:finish_job(res.pid)
+    local prog = GetExportProgress()
+    local sec = prog and prog.audioInfo and prog.audioInfo.section
+    check(sec and sec.start == case[3] and sec["end"] == case[4] and sec.wholeTimeline == case[5],
+        "section " .. case[3] .. "-" .. case[4] .. " s",
+        sec and (sec.start .. "-" .. sec["end"] .. " " .. tostring(sec.wholeTimeline)) or "none")
 end
 
 do

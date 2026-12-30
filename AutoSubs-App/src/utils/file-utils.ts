@@ -19,7 +19,7 @@ import {
   remove,
 } from "@tauri-apps/plugin-fs";
 import { platform } from "@tauri-apps/plugin-os";
-import { Subtitle, Speaker } from "@/types";
+import { CaptionSection, Subtitle, Speaker } from "@/types";
 
 export { generateTranscriptTxt } from "./transcript-txt.ts";
 
@@ -38,6 +38,8 @@ export interface TranscriptMetadata {
   sourceFileName?: string;
   markIn?: number;
   markOut?: number;
+  /** Section of the timeline that was transcribed; read by autosubs_core.lua. */
+  captionSection?: CaptionSection;
 }
 
 interface TranscriptIndexItem {
@@ -186,6 +188,7 @@ function buildMetadata(
       transcript.source_file_name,
     markIn: overrides?.markIn ?? transcript.mark_in,
     markOut: overrides?.markOut ?? transcript.mark_out,
+    captionSection: overrides?.captionSection,
   };
 }
 

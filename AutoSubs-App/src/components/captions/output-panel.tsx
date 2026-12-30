@@ -111,8 +111,10 @@ export function OutputPanel({
     flushPendingSubtitleSave,
   } = useSubtitleDocument();
 
-  const { captionStyle, selectedOutputTrack } = useSettingsStore(
+  const { captionStyle, selectedOutputTrack, existingCaptions, updateSetting } = useSettingsStore(
     useShallow((s) => ({
+      existingCaptions: s.existingCaptions,
+      updateSetting: s.updateSetting,
       captionStyle: s.captionStyle,
       selectedOutputTrack: s.selectedOutputTrack,
     })),
@@ -239,8 +241,10 @@ export function OutputPanel({
     );
     const track = selectedOutputTrack;
 
-    // Ask on every send whether captions already on the timeline (any video
-    // track, caption clips only) should go. Without captions there is
+    // Captions already in the section this transcript covers (any video track,
+    // caption clips only): ask whether they should go, or follow the user's
+    // saved choice. "Always replace" still asks when `mustAsk` is set, so it
+    // can never silently clear a whole timeline. Without captions there is
     // nothing to ask. Lua then picks the track: see choose_caption_track in
     // autosubs_core.lua.
     if (isResolve && currentSubtitleDocumentFilename) {
@@ -248,7 +252,7 @@ export function OutputPanel({
       setIsCheckingCaptions(true);
       try {
         await flushPendingSubtitleSave();
-        captions = await findTimelineCaptions();
+        captions = await findTimelineCaptions(currentSubtitleDocumentFilename);
       } catch (err) {
         // Without an answer, send as before: nothing is removed, and Lua
         // never writes over other clips.
@@ -257,6 +261,14 @@ export function OutputPanel({
         setIsCheckingCaptions(false);
       }
       if (captions?.hasCaptions) {
+        if (existingCaptions === "keep") {
+          send(track, templateName, presetSettings, "keep");
+          return;
+        }
+        if (existingCaptions === "replace" && !captions.mustAsk) {
+          send(track, templateName, presetSettings, "remove");
+          return;
+        }
         setPendingSend({ track, templateName, presetSettings, captions });
         return;
       }
@@ -277,10 +289,13 @@ export function OutputPanel({
     });
   }
 
-  function handleCaptionChoice(mode: Exclude<CaptionMode, null>) {
+  function handleCaptionChoice(mode: Exclude<CaptionMode, null>, remember: boolean) {
     const pending = pendingSend;
     setPendingSend(null);
     if (!pending) return;
+    if (remember) {
+      updateSetting("existingCaptions", mode === "remove" ? "replace" : "keep");
+    }
     send(pending.track, pending.templateName, pending.presetSettings, mode);
   }
 

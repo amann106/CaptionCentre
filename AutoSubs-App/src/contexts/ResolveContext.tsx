@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
-import { Template, TimelineInfo } from '@/types';
+import { CaptionSection, Template, TimelineInfo } from '@/types';
 import { getTimelineInfo, getTemplates, cancelExport, addSubtitlesToTimeline, ResolveApiError, isResolveOfflineError, type CaptionMode } from '@/api/resolve-api';
 import i18n from '@/i18n';
 import { useIntegration } from '@/contexts/IntegrationContext';
@@ -29,7 +29,7 @@ interface ResolveContextType {
    * ("remove" / "keep"); null when the timeline had no captions.
    */
   pushToTimeline: (filename?: string, selectedTemplate?: string, selectedOutputTrack?: string, presetSettings?: Record<string, unknown>, captionMode?: CaptionMode) => Promise<void>;
-  getSourceAudio: (audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]) => Promise<{ path: string, offset: number } | null>;
+  getSourceAudio: (audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]) => Promise<{ path: string, offset: number, section?: CaptionSection } | null>;
   setIsExporting: (isExporting: boolean) => void;
   setExportProgress: (progress: number) => void;
   cancelExport: () => Promise<any>;
@@ -271,7 +271,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
     audioInputMode: "file" | "timeline",
     fileInput: string | null,
     inputTracks: string[]
-  ): Promise<{ path: string, offset: number } | null> => {
+  ): Promise<{ path: string, offset: number, section?: CaptionSection } | null> => {
     if (timelineInfo && audioInputMode === "timeline") {
       // Reset cancellation flag at the start of export
       cancelRequestedRef.current = false;
@@ -381,7 +381,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
         audioPath = await validateExportedAudioFile(audioPath);
 
         let audioOffset = audioInfo["offset"];
-        return { path: audioPath, offset: audioOffset };
+        return { path: audioPath, offset: audioOffset, section: audioInfo["section"] ?? undefined };
 
       } catch (error) {
         setIsExporting(false);

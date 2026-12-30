@@ -22,7 +22,7 @@ CaptionCentre is **Windows only** (64-bit Windows 10 or Windows 11) and needs **
 ## What's different from AutoSubs
 
 - **Works with DaVinci Resolve 21.2's scripting changes**, including the free version: the connection to Resolve was rebuilt for Resolve's new scripting restrictions, and the caption template was fixed so it builds and works in 21.2.
-- **Asks before replacing captions.** When you send captions to a timeline that already has captions, CaptionCentre offers to remove the previous captions first.
+- **Asks before replacing captions.** When the section you transcribed (between the In and Out points) already has captions, CaptionCentre offers to replace them. Captions outside that section are never touched, and neither are your own Text+ titles.
 - **Leaves Resolve as it found it.** After exporting audio from your timeline, CaptionCentre restores Resolve's render settings, track states, In/Out marks and page.
 - **Replace all with Undo** in the subtitle search, and **clearer, plain-English error messages** (with the technical details still available).
 - **Installs alongside AutoSubs.** CaptionCentre has its own name, install folder, settings and Resolve menu entry, so installing or removing CaptionCentre does not affect an existing AutoSubs install.
@@ -52,7 +52,7 @@ For step-by-step instructions with more detail (including what to do if Windows 
 3. On the left side of the CaptionCentre window, set **Source** to **Timeline** and tick the audio track with the speech. Choose the **Language** (and **Translate** if you want the subtitles in another language) and the **Model**.
 4. Click **Generate**. When the work finishes, the subtitles appear in the **Subtitles** list on the right.
 5. Check and correct the subtitles. Choose the output track and caption style on the line above the **Send to Timeline** button, then click **Send to Timeline**.
-6. If the timeline already has captions, CaptionCentre asks **"Remove the previous captions?"**. Tick **Remove existing captions** to replace the old captions, or leave it unticked to keep them (the new captions then go on the next free track), then click **Send**.
+6. If the section you transcribed already has captions, CaptionCentre asks **"Remove the previous captions?"**. Tick **Remove existing captions** to replace the old captions, or leave it unticked to keep them (the new captions then go on the next free track), then click **Send**.
 
 Run **Workspace → Scripts → CaptionCentre** once each time you start Resolve, and again after switching projects.
 

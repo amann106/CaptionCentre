@@ -6,6 +6,13 @@
       "title": "Aceleración por GPU",
       "description": "Usa la GPU para una transcripción más rápida"
     },
+    "existingCaptions": {
+      "title": "Subtítulos existentes",
+      "description": "Cuando la sección que envías ya tiene subtítulos.",
+      "ask": "Preguntar siempre",
+      "keep": "Conservar siempre",
+      "replace": "Reemplazar siempre"
+    },
     "dtw": {
       "title": "Refinamiento de palabras de Whisper",
       "description": "Mejora los tiempos por palabra en modelos Whisper",
@@ -653,10 +660,14 @@
     },
     "removePrevious": {
       "title": "¿Quitar los subtítulos anteriores?",
-      "body": "Esta línea de tiempo ya tiene subtítulos en {{tracks}}.",
-      "trackCount_one": "{{track}} ({{count}} subtítulo)",
-      "trackCount_other": "{{track}} ({{count}} subtítulos)",
+      "bodySection_one": "Ya hay {{count}} subtítulo en esta sección ({{tracks}}).",
+      "bodySection_other": "Ya hay {{count}} subtítulos en esta sección ({{tracks}}).",
+      "bodyTimeline_one": "Ya hay {{count}} subtítulo en esta línea de tiempo ({{tracks}}).",
+      "bodyTimeline_other": "Ya hay {{count}} subtítulos en esta línea de tiempo ({{tracks}}).",
       "checkbox": "Quitar los subtítulos existentes",
+      "dontAskAgain": "No volver a preguntar",
+      "rememberReplace": "Los subtítulos de la sección se reemplazarán siempre. Se seguirá preguntando antes de vaciar una línea de tiempo completa. Puedes cambiarlo en Ajustes.",
+      "rememberKeep": "Los subtítulos existentes se conservarán siempre. Puedes cambiarlo en Ajustes.",
       "send": "Enviar"
     },
     "preset": {

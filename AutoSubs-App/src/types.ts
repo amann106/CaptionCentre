@@ -123,6 +123,17 @@ export interface Model {
     }
 }
 
+/** The part of the timeline that was transcribed, in seconds from its start. */
+export interface CaptionSection {
+    start: number;
+    end: number;
+    /** No In/Out points were used, or they span the whole timeline. */
+    wholeTimeline: boolean;
+}
+
+/** What Send to Timeline does when the section already has captions. */
+export type ExistingCaptionsAction = "ask" | "keep" | "replace";
+
 // Settings Interface
 export type CensorStyle = "middle" | "whole";
 
@@ -174,6 +185,7 @@ export interface Settings {
     // Track selection
     selectedInputTracksByApp: Record<Integration, string[]>;
     selectedOutputTrack: string;
+    existingCaptions: ExistingCaptionsAction;
 
     // Caption style: which of the two kinds of caption to send, and which one.
     captionStyle: CaptionStyle;

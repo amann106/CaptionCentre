@@ -68,6 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
     standalone: [],
   },
   selectedOutputTrack: "1",
+  existingCaptions: "ask",
 
   // Caption style
   captionStyle: { source: "autosubs", presetId: DEFAULT_PRESET_ID },
@@ -112,6 +113,10 @@ export function normalizePersistedSettings(persisted: unknown): Partial<Settings
       davinci: Array.isArray(davinci) ? davinci : DEFAULT_SETTINGS.selectedInputTracksByApp.davinci,
       standalone: Array.isArray(standalone) ? standalone : [],
     };
+  }
+
+  if (!["ask", "keep", "replace"].includes(next.existingCaptions as string)) {
+    delete next.existingCaptions;
   }
 
   if (isCaptionStyle(captionStyle)) {

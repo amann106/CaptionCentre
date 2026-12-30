@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Gauge, MousePointerClick, Terminal } from "lucide-react";
+import { Captions, Gauge, MousePointerClick, Terminal } from "lucide-react";
 import { DeleteIcon, type DeleteIconHandle } from "@/components/ui/icons/delete";
 import { useSettingsStore } from "@/stores/settings-store";
 import { ask, message } from "@tauri-apps/plugin-dialog";
@@ -26,6 +26,7 @@ import { Field, FieldGroup } from "@/components/ui/field";
 import { initI18n, normalizeUiLanguage } from "@/i18n";
 import { uiLanguages } from "@/lib/languages";
 import { useRef } from "react";
+import type { ExistingCaptionsAction } from "@/types";
 import { getVersion } from "@tauri-apps/api/app";
 
 function highlightCommand(text: string, command = "captioncentre") {
@@ -51,6 +52,7 @@ interface SettingsDialogProps {
 export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   const uiLanguage = useSettingsStore((s) => s.uiLanguage);
   const enableGpu = useSettingsStore((s) => s.enableGpu);
+  const existingCaptions = useSettingsStore((s) => s.existingCaptions);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
   const resetSettings = useSettingsStore((s) => s.resetSettings);
   const { t, i18n } = useTranslation();
@@ -237,6 +239,37 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                       checked={enableGpu}
                       onCheckedChange={(checked) => updateSetting("enableGpu", checked)}
                     />
+                  </ItemActions>
+                </Item>
+              </Field>
+
+              <Field>
+                <Item variant="outline" size="sm">
+                  <ItemMedia variant="icon" className="bg-blue-100 dark:bg-blue-900/30">
+                    <Captions className="size-4 text-blue-600 dark:text-blue-400" />
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>{t("settings.existingCaptions.title")}</ItemTitle>
+                    <ItemDescription className="text-xs leading-tight line-clamp-2">
+                      {t("settings.existingCaptions.description")}
+                    </ItemDescription>
+                  </ItemContent>
+                  <ItemActions className="w-[170px] shrink-0 justify-end">
+                    <Select
+                      value={existingCaptions}
+                      onValueChange={(value) =>
+                        updateSetting("existingCaptions", value as ExistingCaptionsAction)
+                      }
+                    >
+                      <SelectTrigger className="h-9" aria-label={t("settings.existingCaptions.title")}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ask">{t("settings.existingCaptions.ask")}</SelectItem>
+                        <SelectItem value="keep">{t("settings.existingCaptions.keep")}</SelectItem>
+                        <SelectItem value="replace">{t("settings.existingCaptions.replace")}</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </ItemActions>
                 </Item>
               </Field>

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
-import { Subtitle, Speaker, Settings } from '@/types';
+import { CaptionSection, Subtitle, Speaker, Settings } from '@/types';
 import { useResolve } from '@/contexts/ResolveContext';
 import { useIntegration, type Integration } from '@/contexts/IntegrationContext';
 import { getActiveCensorWords } from '@/censor/merge';
@@ -83,7 +83,7 @@ interface SubtitleDocumentContextType {
   updateSpeakers: (newSpeakers: Speaker[]) => Promise<void>;
   updateSubtitles: (newSubtitles: Subtitle[], filename?: string) => Promise<void>;
   flushPendingSubtitleSave: () => Promise<void>;
-  processTranscriptionResults: (transcript: any, settings: Settings, fileInput: string | null, timelineId: string) => Promise<string>;
+  processTranscriptionResults: (transcript: any, settings: Settings, fileInput: string | null, timelineId: string, captionSection?: CaptionSection) => Promise<string>;
   reformatSubtitles: (settings: Settings, fileInput: string | null, timelineId: string) => Promise<void>;
   exportSubtitlesAs: (format: SubtitleExportFormat, subtitles?: Subtitle[], speakers?: Speaker[]) => Promise<void>;
   importSubtitles: (settings: Settings, fileInput: string | null, timelineId: string) => Promise<void>;
@@ -223,7 +223,8 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     transcript: any, 
     settings: Settings, 
     fileInput: string | null, 
-    timelineId: string
+    timelineId: string,
+    captionSection?: CaptionSection,
   ): Promise<string> => {
     // Generate filename for new transcript based on mode and input
     const filename = generateSubtitleDocumentFilename(
@@ -255,6 +256,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
         sourceFileName: settings.audioInputMode === "file" && fileInput
           ? fileInput.split(/[/\\]/).pop() || undefined
           : undefined,
+        captionSection,
       }
     })
     console.log("Transcript saved to:", filename)

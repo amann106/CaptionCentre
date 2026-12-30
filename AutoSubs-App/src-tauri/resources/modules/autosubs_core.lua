@@ -1630,6 +1630,21 @@ function ExportAudio(req)
             rangeEnd = last_frame_of(timeline:GetEndFrame())
         end
 
+        -- The section being transcribed, before it is trimmed to the clips
+        -- below. The app saves it with the transcript so that Send to Timeline
+        -- only ever replaces captions in here (see caption_section).
+        local section = nil
+        if rangeStart then
+            local firstFrame = timeline:GetStartFrame()
+            local rate = tonumber(timeline_setting(timeline, "timelineFrameRate")) or 24
+            section = {
+                start = (rangeStart - firstFrame) / rate,
+                ["end"] = (rangeEnd + 1 - firstFrame) / rate,
+                wholeTimeline = rangeStart <= firstFrame
+                    and rangeEnd >= last_frame_of(timeline:GetEndFrame()),
+            }
+        end
+
         -- Render range: inclusive MarkIn/MarkOut frames, or nil to keep the
         -- Deliver page's own In/Out.
         local marks = nil
@@ -1781,7 +1796,8 @@ function ExportAudio(req)
             path = join_path(targetDir, outputFilename),
             markIn = markIn,
             markOut = markOut,
-            offset = timeOffsetInSeconds
+            offset = timeOffsetInSeconds,
+            section = section
         }
         job.audioInfo = audioInfo
 
@@ -1809,20 +1825,35 @@ function ExportAudio(req)
     end
 end
 
--- True only for a caption clip: a Fusion title whose comp holds the
--- CaptionCentre macro or a Text+ tool and no MediaIn (a MediaIn means the
--- comp sits on a footage clip the user added Fusion work to). Anything the
--- API cannot answer for counts as NOT a caption, so "replace" can only ever
+-- True only for a caption clip: a Fusion title that holds the caption macro
+-- (CaptionCentre's, or the original AutoSubs one) or a Text+ carrying the
+-- hidden transcript tag every sent caption gets (tag_subtitle_tool), and no
+-- MediaIn (a MediaIn means the comp sits on a footage clip the user added
+-- Fusion work to). An untagged Text+ is the user's own title. Anything the
+-- API cannot answer for counts as NOT a caption, so "remove" can only ever
 -- delete clips it positively recognised.
+local CAPTION_MACROS = { caption_style.TOOL_NAME, "AutoSubs" }
+local TRANSCRIPT_TAGS = { "CaptionCentreTranscriptId", "AutoSubsTranscriptId" }
+local function has_caption_mark(comp)
+    for _, name in ipairs(CAPTION_MACROS) do
+        if comp:FindTool(name) then return true end
+    end
+    local text = comp:FindTool("Template") or comp:FindToolByID("TextPlus")
+    if not text then return false end
+    for _, key in ipairs(TRANSCRIPT_TAGS) do
+        local tag = text:GetData(key)
+        if tag ~= nil and tag ~= "" then return true end
+    end
+    return false
+end
+
 local function is_caption_clip(item)
     local ok, result = pcall(function()
         local count = item:GetFusionCompCount()
         if not count or count < 1 then return false end
         local comp = item:GetFusionCompByIndex(1)
         if not comp then return false end
-        local hasText = comp:FindTool(caption_style.TOOL_NAME) or comp:FindTool("Template")
-            or comp:FindToolByID("TextPlus")
-        if not hasText then return false end
+        if not has_caption_mark(comp) then return false end
         local media = comp:GetToolList(false, "MediaIn")
         if type(media) ~= "table" then return false end
         return next(media) == nil
@@ -1845,11 +1876,62 @@ local function sanitize_track_index(timeline, trackIndex, markIn, markOut)
     return math.floor(numeric)
 end
 
--- Every caption clip on the timeline, per video track: { { index, clips } }
--- in track order. A caption is what is_caption_clip recognises (a Fusion
--- title holding the CaptionCentre macro or a Text+, with no MediaIn), so the
--- user's video and every other clip are never counted or touched.
-local function caption_clips_by_track(timeline)
+-- The section a transcript covers, as timeline frames [first, last):
+--   1. metadata.captionSection: the In/Out range (or whole timeline) that was
+--      transcribed, saved by the app from ExportAudio. Moving or clearing the
+--      In/Out points afterwards does not change it.
+--   2. Without it (older or imported transcripts): first to last caption.
+-- `mustAsk` is true when removing could reach the whole timeline or the
+-- section is only a guess; the app then asks even on "Always replace".
+-- Returns nil when there is nothing to go by.
+local function caption_section(timeline, data)
+    if type(data) ~= "table" then return nil end
+    local frameRate = tonumber(timeline_setting(timeline, "timelineFrameRate"))
+    if not frameRate then return nil end
+    local timelineStart = timeline:GetStartFrame()
+
+    local saved = type(data["metadata"]) == "table" and data["metadata"]["captionSection"]
+    local from = type(saved) == "table" and tonumber(saved["start"])
+    local to = type(saved) == "table" and tonumber(saved["end"])
+    local known = from and to and to > from
+    if not known then
+        from, to = nil, nil
+        local segments = data["segments"]
+        for _, segment in ipairs(type(segments) == "table" and segments or {}) do
+            local s, e = tonumber(segment["start"]), tonumber(segment["end"])
+            if s and e then
+                from = math.min(from or s, s)
+                to = math.max(to or e, e)
+            end
+        end
+        if not from then return nil end
+    end
+
+    local first = to_frames(from, frameRate) + timelineStart
+    local last = to_frames(to, frameRate) + timelineStart
+    local wholeTimeline = (known and saved["wholeTimeline"] == true)
+        or (first <= timelineStart and last >= timeline:GetEndFrame())
+    return {
+        first = first,
+        last = last,
+        wholeTimeline = wholeTimeline,
+        mustAsk = wholeTimeline or not known,
+    }
+end
+
+-- True when any part of the clip is inside the section, so a caption that
+-- crosses its edge counts as inside.
+local function in_section(item, section)
+    local ok, inside = pcall(function()
+        return item:GetStart() < section.last and item:GetEnd() > section.first
+    end)
+    return ok and inside == true
+end
+
+-- The caption clips inside `section`, per video track: { { index, clips } }
+-- in track order. A caption is what is_caption_clip recognises, so the
+-- user's video, own titles and every other clip are never counted or touched.
+local function caption_clips_by_track(timeline, section)
     local byTrack = {}
     local trackCount = tonumber(timeline:GetTrackCount("video")) or 0
     for idx = 1, trackCount do
@@ -1857,7 +1939,10 @@ local function caption_clips_by_track(timeline)
         local captions = {}
         if type(items) == "table" then
             for _, item in ipairs(items) do
-                if is_caption_clip(item) then captions[#captions + 1] = item end
+                -- Position first: it is much cheaper than opening the comp.
+                if in_section(item, section) and is_caption_clip(item) then
+                    captions[#captions + 1] = item
+                end
             end
         end
         if #captions > 0 then
@@ -1867,19 +1952,24 @@ local function caption_clips_by_track(timeline)
     return byTrack
 end
 
--- Asked by Send to Timeline before every send: does the current timeline
--- already hold captions, and on which video tracks? When it does, the app
--- asks "Remove the previous captions?" and sends AddSubtitles with
--- captionMode "remove" or "keep".
--- Returns { hasCaptions, total, tracks = { { index, name, count } } }.
-function FindTimelineCaptions()
+-- Asked by Send to Timeline before every send: does the section this
+-- transcript covers (caption_section) already hold captions, and on which
+-- video tracks? When it does, the app asks (or follows the user's setting)
+-- and sends AddSubtitles with captionMode "remove" or "keep".
+-- Returns { hasCaptions, total, tracks = { { index, name, count } },
+-- wholeTimeline, mustAsk }.
+function FindTimelineCaptions(req)
     refresh_project()
     local timeline = project and project:GetCurrentTimeline()
     if not timeline then
         return { hasCaptions = false, total = 0, tracks = {}, error = "No active timeline" }
     end
+    local section = caption_section(timeline, req and req.subtitleData)
+    if not section then
+        return { hasCaptions = false, total = 0, tracks = {} }
+    end
     local tracks, total = {}, 0
-    for _, entry in ipairs(caption_clips_by_track(timeline)) do
+    for _, entry in ipairs(caption_clips_by_track(timeline, section)) do
         local okName, name = pcall(function() return timeline:GetTrackName("video", entry.index) end)
         if not okName or type(name) ~= "string" or name == "" then
             name = "Video " .. entry.index
@@ -1887,7 +1977,13 @@ function FindTimelineCaptions()
         tracks[#tracks + 1] = { index = entry.index, name = name, count = #entry.clips }
         total = total + #entry.clips
     end
-    return { hasCaptions = total > 0, total = total, tracks = tracks }
+    return {
+        hasCaptions = total > 0,
+        total = total,
+        tracks = tracks,
+        wholeTimeline = section.wholeTimeline,
+        mustAsk = section.mustAsk,
+    }
 end
 
 local function load_subtitle_data(req)
@@ -2015,15 +2111,28 @@ end
 -- What is left on a caption track after the batch DeleteClips. Seen on 21.2:
 -- the track reported one item left although a listing right after showed
 -- none, so a lagging item list and a caption clip the batch missed are both
--- possible. Re-read for up to ~1 s; if what remains is all caption clips,
--- delete them one at a time. Each leftover from the first read goes into
+-- possible. Re-read for up to ~1 s; if what remains is all caption clips
+-- inside the section, delete them one at a time. Returns at once when the
+-- track still holds a caption outside the section: it is staying. Each leftover from the first read goes into
 -- entry.leftovers ({ name, start, duration, isCaption, clearedByRecheck,
 -- deletedSingly }). Returns how many items the track holds at the end.
 local LEFTOVER_RECHECK_WAIT = 0.2
 local LEFTOVER_RECHECK_TOTAL = 1.0
-local function settle_caption_track(timeline, idx, entry)
+local function settle_caption_track(timeline, idx, entry, section)
     local items = track_item_list(timeline, idx)
     if #items == 0 then return 0 end
+    local function removable(item)
+        return in_section(item, section) and is_caption_clip(item)
+    end
+    local pending, staying = false, false
+    for _, item in ipairs(items) do
+        if in_section(item, section) then
+            pending = pending or is_caption_clip(item)
+        else
+            staying = staying or is_caption_clip(item)
+        end
+    end
+    if staying and not pending then return #items end
 
     local leftovers, byKey = {}, {}
     for _, item in ipairs(items) do
@@ -2049,10 +2158,17 @@ local function settle_caption_track(timeline, idx, entry)
     end
     if #items == 0 then return 0 end
 
+    -- Without captions that are staying, any other clip means hands off, as
+    -- before; with them, only the missed captions in the section go.
+    local missed = {}
     for _, item in ipairs(items) do
-        if not is_caption_clip(item) then return #items end
+        if removable(item) then
+            missed[#missed + 1] = item
+        elseif not staying then
+            return #items
+        end
     end
-    for _, item in ipairs(items) do
+    for _, item in ipairs(missed) do
         local ok, res = pcall(function() return timeline:DeleteClips({ item }, false) end)
         local info = byKey[timeline_item_key(item)]
         if info then info.deletedSingly = ok and res ~= false end
@@ -2063,8 +2179,8 @@ local function settle_caption_track(timeline, idx, entry)
     return #track_item_list(timeline, idx)
 end
 
--- "Remove and send": deletes every caption clip on the timeline (captions
--- only, see is_caption_clip), then deletes each of those tracks that is now
+-- "Remove and send": deletes the caption clips inside `section` (captions
+-- only, see is_caption_clip and caption_section), then deletes each of those tracks that is now
 -- completely empty. Video 1 and any track that still holds another clip are
 -- never deleted. Returns the number of clips removed, the deleted track
 -- indices (as numbered before the deletion) in ascending order, and a report
@@ -2075,9 +2191,9 @@ end
 -- ("not called: video 1", "not called: track not empty"). A track that
 -- still held items after the batch delete also gets `leftovers` (see
 -- settle_caption_track).
-local function remove_timeline_captions(timeline)
+local function remove_timeline_captions(timeline, section)
     local removed, deletedTracks = 0, {}
-    local byTrack = caption_clips_by_track(timeline)
+    local byTrack = section and caption_clips_by_track(timeline, section) or {}
     local report = { tracksBefore = tonumber(timeline:GetTrackCount("video")), tracks = {} }
     for n, entry in ipairs(byTrack) do
         local before = removed
@@ -2103,7 +2219,7 @@ local function remove_timeline_captions(timeline)
     for i = #byTrack, 1, -1 do
         local idx = byTrack[i].index
         local entry = report.tracks[i]
-        local left = settle_caption_track(timeline, idx, entry)
+        local left = settle_caption_track(timeline, idx, entry, section)
         entry.itemsLeft = left
         if idx <= 1 then
             entry.deleteTrackResult = "not called: video 1"
@@ -2169,12 +2285,12 @@ end
 
 -- Picks the video track the new captions go on. captionMode is the answer to
 -- "Remove the previous captions?" ("remove" / "keep"), or nil when the
--- timeline had no captions. "First free track" below means the lowest-numbered
+-- section had no captions. "First free track" below means the lowest-numbered
 -- video track with no clip in the caption range, or a new track at the top
 -- only when none is free (first_free_track). The rule, in order:
 --   1. "keep": the first free track; old captions stay as is (their tracks
 --      are busy, so the new captions land above or beside them).
---   2. "remove": old captions (and the tracks that leaves empty) are deleted
+--   2. "remove": the section's old captions (and the tracks that leaves empty) are deleted
 --      first (remove_timeline_captions). If the selected track was one of
 --      the deleted tracks, use the first free track.
 --   3. Otherwise the selected track ("0" or an invalid index means a new
@@ -2185,7 +2301,7 @@ end
 -- Returns trackIndex, speakers, captionsRemoved, removalReport (nil unless
 -- captionMode is "remove"; see remove_timeline_captions).
 local function choose_caption_track(timeline, subtitles, speakers, trackIndex, captionMode, frame_rate,
-                                    timelineStart, markIn, markOut)
+                                    timelineStart, markIn, markOut, section)
     local firstFrame = to_frames(subtitles[1]["start"], frame_rate) + timelineStart
     local lastFrame = to_frames(subtitles[#subtitles]["end"], frame_rate) + timelineStart
     -- The selected track's index as the timeline numbers it now; nil when it
@@ -2202,7 +2318,7 @@ local function choose_caption_track(timeline, subtitles, speakers, trackIndex, c
         local selectedDeleted = false
         if captionMode == "remove" then
             local deletedTracks
-            removed, deletedTracks, removalReport = remove_timeline_captions(timeline)
+            removed, deletedTracks, removalReport = remove_timeline_captions(timeline, section)
             if selected then
                 selected = remap_track_index(selected, deletedTracks)
                 selectedDeleted = selected == nil
@@ -2564,7 +2680,7 @@ end
 
 -- Add subtitles to the timeline using the specified template
 -- captionMode: the answer to "Remove the previous captions?" ("remove" or
--- "keep"), nil when the timeline had none. See choose_caption_track.
+-- "keep"), nil when the section had none. See choose_caption_track.
 -- presetSettings: optional opaque table of CaptionCentre Caption macro input values
 -- (captured via OpenPresetEdit/SavePresetEdit). Ignored for non-animated templates.
 function AddSubtitles(req)
@@ -2623,7 +2739,8 @@ function AddSubtitles(req)
             -- Only now, with the template found, may old captions be removed.
             local captionsRemoved
             trackIndex, speakers, captionsRemoved, removalReport = choose_caption_track(timeline, subtitles,
-                speakers, trackIndex, captionMode, frame_rate, timelineStart, markIn, markOut)
+                speakers, trackIndex, captionMode, frame_rate, timelineStart, markIn, markOut,
+                caption_section(timeline, data))
 
             speakers = sanitize_speaker_tracks(timeline, speakers, trackIndex, markIn, markOut)
 
@@ -3584,7 +3701,7 @@ local handlers = {
     GetExportProgress = function() return GetExportProgress() end,
     CancelExport = function() return CancelExport() end,
     ExportAudio = function(req) return ExportAudio(req) end,
-    FindTimelineCaptions = function() return FindTimelineCaptions() end,
+    FindTimelineCaptions = function(req) return FindTimelineCaptions(req) end,
     BatchApplyStyle = function(req) return BatchApplyStyle(req) end,
     GeneratePreview = function(req) return GeneratePreview(req) end,
     OpenPresetEdit = function(req) return OpenPresetEdit(req) end,

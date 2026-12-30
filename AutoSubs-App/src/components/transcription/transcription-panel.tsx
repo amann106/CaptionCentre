@@ -371,6 +371,7 @@ export function TranscriptionPanel({
         useSettingsStore.getState(),
         fileInput,
         timelineInfo.timelineId,
+        audioInfo.section,
       );
       await onTranscriptCreated?.();
       onViewSubtitles?.();

@@ -6,6 +6,13 @@
       "title": "GPU Acceleration",
       "description": "Utilise GPU for faster transcription"
     },
+    "existingCaptions": {
+      "title": "Existing captions",
+      "description": "When the section you send already has captions.",
+      "ask": "Ask me each time",
+      "keep": "Always keep",
+      "replace": "Always replace"
+    },
     "dtw": {
       "title": "Whisper Word Refinement",
       "description": "Improves word-level timing accuracy for Whisper models",
@@ -673,10 +680,14 @@
     },
     "removePrevious": {
       "title": "Remove the previous captions?",
-      "body": "This timeline already has captions on {{tracks}}.",
-      "trackCount_one": "{{track}} ({{count}} caption)",
-      "trackCount_other": "{{track}} ({{count}} captions)",
+      "bodySection_one": "There is already {{count}} caption in this section ({{tracks}}).",
+      "bodySection_other": "There are already {{count}} captions in this section ({{tracks}}).",
+      "bodyTimeline_one": "There is already {{count}} caption on this timeline ({{tracks}}).",
+      "bodyTimeline_other": "There are already {{count}} captions on this timeline ({{tracks}}).",
       "checkbox": "Remove existing captions",
+      "dontAskAgain": "Don't ask me again",
+      "rememberReplace": "Captions in the section will always be replaced. You'll still be asked before a whole timeline is cleared. Change this in Settings.",
+      "rememberKeep": "Existing captions will always be kept. Change this in Settings.",
       "send": "Send"
     },
     "preset": {
