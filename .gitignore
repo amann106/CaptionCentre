@@ -52,3 +52,27 @@ branding/icon-concepts/
 branding/renders/
 branding/render_icons.py
 branding/icon/size-check.png
+
+# Signing and Apple account files: never publish
+*.p12
+*.p8
+*.pfx
+*.pem
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+.env.*
+!.env.example
+
+# Local settings, logs and build output
+.claude/
+*.log
+*.dmg
+*.app/
+*.app.tar.gz
+*.sig
+__pycache__/
+/dist-mac/

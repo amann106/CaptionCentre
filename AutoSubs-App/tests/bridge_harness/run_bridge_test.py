@@ -4,10 +4,14 @@ Runs the real generated launcher (src-tauri/resources/CaptionCentre.bundled.lua,
 build it with `npm run bundle-resolve`) under LuaJIT with mock_resolve_env.lua,
 then talks to it using the same file format as src-tauri/src/resolve_bridge.rs.
 
-    python -I tests/bridge_harness/run_bridge_test.py <path-to-luajit.exe>
+    python -I tests/bridge_harness/run_bridge_test.py <path-to-luajit> [installed CaptionCentre.lua]
+
+With an installed launcher, checks the paths the app baked into it and runs
+that copy, using its own mailbox.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -93,12 +97,27 @@ def main():
     os.makedirs(mailbox)
     # Like resolve_scripts.rs: a path the ANSI code page can't hold is passed
     # as its 8.3 short name, which is ASCII.
-    import ctypes
-    buf = ctypes.create_unicode_buffer(1024)
-    ctypes.windll.kernel32.GetShortPathNameW(mailbox, buf, 1024)
-    lua_mailbox = buf.value
-    assert lua_mailbox.isascii(), lua_mailbox
-    launcher = open(BUNDLED, encoding="utf-8").read()
+    lua_mailbox = mailbox
+    if sys.platform == "win32":
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        ctypes.windll.kernel32.GetShortPathNameW(mailbox, buf, 1024)
+        lua_mailbox = buf.value
+        assert lua_mailbox.isascii(), lua_mailbox
+    if len(sys.argv) > 2:
+        launcher = open(sys.argv[2], encoding="utf-8").read()
+        resources, executable, mailbox = (
+            re.search(r"^local %s = \[\[(.*)\]\]$" % name, launcher, re.M).group(1)
+            for name in ("resources_folder", "app_executable", "mailbox_dir"))
+        print("installed launcher:", resources, executable, mailbox, sep="\n  ")
+        assert os.path.isfile(os.path.join(resources, "caption-bin.drb")), resources
+        assert os.path.exists(executable), executable
+        assert os.path.isdir(mailbox), mailbox
+        stale = os.path.join(mailbox, "launch-request.txt")
+        if os.path.exists(stale):
+            os.remove(stale)
+    else:
+        launcher = open(BUNDLED, encoding="utf-8").read()
     launcher = (launcher.replace("[[__CC_RESOURCES_FOLDER__]]", "[[%s]]" % os.path.join(APP, "src-tauri", "resources"))
                 .replace("[[__CC_APP_EXECUTABLE__]]", "[[C:\\fake\\CaptionCentre.exe]]")
                 .replace("__CC_MAILBOX_DIR__", "[[%s]]" % lua_mailbox))

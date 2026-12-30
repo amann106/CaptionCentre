@@ -1,0 +1,127 @@
+# Builds the macOS installers and tests them on GitHub's Macs. Based on the
+# macOS job of AutoSubs' package.yml (Tom Moroney, MIT). Unsigned by Apple
+# (ad-hoc signature only), so it uses no secrets. Never publishes a release:
+# the installers are attached to the workflow run.
+name: Mac build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mac-build]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            features: mac-aarch
+            name: Apple-Silicon
+          - runner: macos-26-intel
+            features: mac-x86_64
+            name: Intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target-mac
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: AutoSubs-App/package-lock.json
+
+      - name: Configure toolchain
+        run: |
+          # The macOS 26 SDK gives the title bar its current layout; the app
+          # still runs on macOS 13.3 and later (deployment target).
+          {
+            echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)"
+            echo "MACOSX_DEPLOYMENT_TARGET=13.3"
+            echo "CC=$(xcrun -f clang)"
+            echo "CXX=$(xcrun -f clang++)"
+          } >> "$GITHUB_ENV"
+          if [ "$(uname -m)" = arm64 ]; then
+            # M1 has no i8mm instructions; keep the compiler and ggml off them.
+            {
+              echo "CFLAGS=-U__ARM_FEATURE_MATMUL_INT8"
+              echo "CXXFLAGS=-U__ARM_FEATURE_MATMUL_INT8"
+              echo "CMAKE_ARGS=-DGGML_I8MM=OFF -DGGML_NATIVE=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3"
+            } >> "$GITHUB_ENV"
+          fi
+          cp AutoSubs-App/src-tauri/.cargo/config.macos.toml AutoSubs-App/src-tauri/.cargo/config.toml
+          xcodebuild -version; rustc --version; sysctl -n machdep.cpu.brand_string
+          brew install luajit nasm
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            AutoSubs-App/src-tauri/binaries
+          key: ffmpeg-${{ matrix.runner }}-${{ hashFiles('tools/build-mac-ffmpeg.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target-mac
+          key: cargo-${{ matrix.runner }}-${{ hashFiles('AutoSubs-App/src-tauri/Cargo.lock', 'AutoSubs-App/src-tauri/.cargo/config.macos.toml') }}
+
+      - name: Build ffmpeg (LGPL, from ffmpeg.org)
+        run: |
+          ls AutoSubs-App/src-tauri/binaries/ffmpeg-*-apple-darwin 2>/dev/null || bash tools/build-mac-ffmpeg.sh
+
+      - name: Frontend and Lua tests
+        working-directory: AutoSubs-App
+        run: |
+          npm ci
+          npm test
+          npm run build:tauri-prep
+          luajit tests/mock_resolve_test.lua | tail -3
+          luajit tests/mock_resolve_test.lua | grep -q ' 0 failed'
+          python3 -I tests/bridge_harness/run_bridge_test.py "$(which luajit)"
+
+      - name: Rust tests
+        working-directory: AutoSubs-App/src-tauri
+        # transcribe_audio_smoke needs a local recording; test-install.sh
+        # transcribes with the installed app instead.
+        run: cargo test --release --locked --no-default-features --features ${{ matrix.features }} -p captioncentre -- --skip transcribe_audio_smoke
+
+      - name: Build the app
+        working-directory: AutoSubs-App
+        run: npm run tauri build -- --bundles app -- --locked --no-default-features --features ${{ matrix.features }}
+
+      - name: Build the installer
+        run: |
+          version="$(node -p "require('./AutoSubs-App/src-tauri/tauri.conf.json').version")"
+          mkdir -p dist-mac
+          bash Mac-Package/build-pkg.sh target-mac/release/bundle/macos/CaptionCentre.app "$version" \
+            "dist-mac/CaptionCentre_${version}_Mac-${{ matrix.name }}.pkg"
+          (cd dist-mac && shasum -a 256 *.pkg | tee "CaptionCentre_${version}_Mac-${{ matrix.name }}.pkg.sha256" && ls -l)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CaptionCentre-Mac-${{ matrix.name }}
+          path: dist-mac/
+
+      - name: Install and test it
+        env:
+          # The model CaptionCentre downloads by default.
+          EXTRA_CLI_ARGS: --model large-v3-turbo
+        run: bash Mac-Package/test-install.sh dist-mac/*.pkg test-results
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-results-${{ matrix.name }}
+          path: test-results/

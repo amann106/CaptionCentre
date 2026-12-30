@@ -1,0 +1,72 @@
+#!/bin/bash
+# Installs a CaptionCentre .pkg on a throwaway Mac (the CI runner) and checks
+# everything that can be checked without DaVinci Resolve.
+#   Mac-Package/test-install.sh <CaptionCentre.pkg> <output folder>
+set -uo pipefail
+pkg="$1"; out="$2"; mkdir -p "$out"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+app="/Applications/CaptionCentre.app"; bin="$app/Contents/MacOS/captioncentre"
+script="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/CaptionCentre.lua"
+agent="$HOME/Library/LaunchAgents/com.captioncentre.app.resolve-launcher.plist"
+data="$HOME/Library/Application Support/com.captioncentre.app"
+fail=0
+check() { # check "what" command...
+  local what="$1"; shift
+  if "$@"; then echo "PASS  $what"; else echo "FAIL  $what"; fail=1; fi
+}
+wait_for() { # wait_for seconds command...
+  local n="$1"; shift
+  for _ in $(seq "$n"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; return 1
+}
+gui_running() { ps -axo command= | grep -F "$bin" | grep -vE -- "--resolve-watcher|grep" >/dev/null; }
+
+echo "== install"
+# An AutoSubs script must survive the install.
+mkdir -p "$(dirname "$script")"; echo "-- autosubs" > "$(dirname "$script")/AutoSubs.lua"
+check "package installs" sudo installer -pkg "$pkg" -target / -verboseR
+check "app is in /Applications" test -x "$bin"
+check "signature is intact" codesign --verify --deep --strict "$app"
+check "built for this Mac" bash -c "lipo -archs '$bin' | grep -qw '$(uname -m)'"
+check "AutoSubs script untouched" grep -q autosubs "$(dirname "$script")/AutoSubs.lua"
+otool -L "$bin" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/|@rpath/libswift)' && { echo "FAIL  links only to system libraries"; fail=1; }
+otool -l "$bin" | grep -A4 LC_BUILD_VERSION
+
+echo "== Resolve script and helper"
+check "Resolve script installed" test -s "$script"
+check "Resolve script belongs to the user" test -O "$script"
+check "no placeholder left in it" bash -c "! grep -q '__CC_[A-Z_]*__' '$script'"
+check "login helper is valid" plutil -lint "$agent"
+check "login helper has no AutoSubs name" bash -c "! grep -qi autosubs '$agent'"
+check "helper process is running" wait_for 10 pgrep -f -- --resolve-watcher
+
+echo "== command line"
+check "version" "$bin" --version
+say -v Samantha -o "$out/speech.aiff" "Hello and welcome. This is a test of the caption centre app running on a Mac. The quick brown fox jumps over the lazy dog."
+for args in "--model tiny.en" "--model tiny.en --no-gpu" ${EXTRA_CLI_ARGS:+"$EXTRA_CLI_ARGS"}; do
+  name="cli $args"
+  echo "-- $name"
+  # shellcheck disable=SC2086
+  perl -e 'alarm 1500; exec @ARGV' "$bin" "$out/speech.aiff" $args --lang en -f srt > "$out/out.srt" 2> "$out/$(echo "$name" | tr ' ' '_').log"
+  cat "$out/out.srt"
+  check "transcribes ($args)" grep -qi "quick brown fox" "$out/out.srt"
+done
+
+echo "== Resolve bridge, using the installed script"
+check "bridge talks to the installed script" python3 -I "$repo/AutoSubs-App/tests/bridge_harness/run_bridge_test.py" "$(which luajit)" "$script"
+
+echo "== app window"
+# The bridge test wrote a launch request, as clicking Workspace > Scripts >
+# CaptionCentre does: the helper must open the app by itself.
+check "helper opens the app when the Resolve script runs" wait_for 30 gui_running
+sleep 20
+screencapture -x "$out/app.png" || true
+check "app stays open" gui_running
+osascript -e 'tell application id "com.captioncentre.app" to quit' || true
+sleep 3
+open "$app"; check "opens from Finder" wait_for 20 gui_running
+sleep 5; screencapture -x "$out/app2.png" || true
+pkill -f "$bin" || true
+cp -R "$data/logs" "$out/app-logs" 2>/dev/null || true
+cp "$HOME/Library/Logs/DiagnosticReports/"*aptioncentre* "$out/" 2>/dev/null && { echo "FAIL  crash report found"; fail=1; }
+[ "$fail" = 0 ] && echo "ALL PASSED" || echo "SOME CHECKS FAILED"
+exit "$fail"

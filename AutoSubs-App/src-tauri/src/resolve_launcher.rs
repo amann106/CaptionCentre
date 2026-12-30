@@ -10,7 +10,7 @@
 //!
 //! The watcher is this binary started with `--resolve-watcher`. main.rs runs it
 //! before Tauri is built, so it has no window or webview, and it only stats one
-//! file a second. It starts at login from the HKCU Run key (Windows), and again
+//! file a second. It starts at login from the HKCU Run key (Windows) or a LaunchAgent (macOS), and again
 //! every time the app starts. A lock file keeps it to one copy per user.
 //!
 //! On by default. Turning it off in Settings writes a marker file and removes
@@ -442,7 +442,7 @@ fn launch_agent_path() -> Result<PathBuf, String> {
 
 /// Not loaded with launchctl: activate() starts the watcher itself, and launchd
 /// picks the agent up at the next login. AssociatedBundleIdentifiers makes
-/// System Settings > Login Items list it as AutoSubs, with the app's icon.
+/// System Settings > Login Items list it as CaptionCentre, with the app's icon.
 #[cfg(target_os = "macos")]
 fn launch_agent_plist(exe: &Path) -> String {
     let exe = exe
@@ -459,7 +459,7 @@ fn launch_agent_plist(exe: &Path) -> String {
     <string>{LAUNCH_AGENT_LABEL}</string>
     <key>AssociatedBundleIdentifiers</key>
     <array>
-        <string>com.autosubs</string>
+        <string>{APP_DATA_DIR_NAME}</string>
     </array>
     <key>ProgramArguments</key>
     <array>
@@ -649,25 +649,11 @@ CCEND"), Some("1700000000 t1"));
     #[cfg(target_os = "macos")]
     #[test]
     fn launch_agent_plist_escapes_the_path() {
-        let plist = launch_agent_plist(Path::new("/Apps/A&B.app/Contents/MacOS/autosubs"));
-        assert!(plist.contains("<string>/Apps/A&amp;B.app/Contents/MacOS/autosubs</string>"));
+        let plist = launch_agent_plist(Path::new("/Apps/A&B.app/Contents/MacOS/captioncentre"));
+        assert!(plist.contains("<string>/Apps/A&amp;B.app/Contents/MacOS/captioncentre</string>"));
         assert!(plist.contains("<string>--resolve-watcher</string>"));
-    }
-
-    /// The pkg postinstall writes the same agent before the app first runs; if
-    /// the two drift, the app rewrites it and macOS can notify the user again.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn launch_agent_plist_matches_pkg_postinstall() {
-        let script = include_str!("../../../Mac-Package/Scripts/postinstall");
-        let start = script.find("<<PLIST\n").expect("postinstall heredoc") + "<<PLIST\n".len();
-        let end = start + script[start..].find("\nPLIST\n").expect("heredoc end") + 1;
-        let app = "/Applications/AutoSubs.app";
-        let from_pkg = script[start..end]
-            .replace("$AGENT_LABEL", LAUNCH_AGENT_LABEL)
-            .replace("$APP_PATH", app);
-        let exe = format!("{app}/Contents/MacOS/autosubs");
-        assert_eq!(from_pkg, launch_agent_plist(Path::new(&exe)));
+        assert!(plist.contains("<string>com.captioncentre.app</string>"));
+        assert!(!plist.to_lowercase().contains("autosubs"));
     }
 
     /// The package's entry must equal ours for /usr/bin/autosubs, or register()

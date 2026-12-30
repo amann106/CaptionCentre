@@ -2,6 +2,11 @@
   "bundle": {
     "externalBin": [
       "binaries/ffmpeg"
-    ]
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.3",
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    }
   }
 }
