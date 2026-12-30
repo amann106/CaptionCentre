@@ -29,7 +29,7 @@ Already have CaptionCentre? Run the new installer over the old version, then res
 
 Apple shows this warning because CaptionCentre is not registered with Apple's paid developer programme. Only do this for a file you downloaded from the CaptionCentre Releases page.
 
-**The Mac version is a beta.** It was installed, opened and used to transcribe on Macs automatically, but it has **not been tested with DaVinci Resolve on a Mac**. Please [report](https://github.com/amann106/CaptionCentre/issues) what works and what doesn't.
+**The Mac version is a beta.** The Intel version was installed, opened and used to transcribe on an Intel Mac. The Apple chip version (M1 or newer) is **untested**: it has not been run on a Mac yet. Neither has been tested **with DaVinci Resolve on a Mac**. Please [report](https://github.com/amann106/CaptionCentre/issues) what works and what doesn't.
 
 ## More help
 

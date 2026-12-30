@@ -48,10 +48,11 @@ Found an issue that is not listed here? Report it at https://github.com/amann106
 
 ## CaptionCentre-specific
 
-### The Mac version has not been tested with DaVinci Resolve
-- **Tested automatically on Macs:** installing, opening, transcribing, and CaptionCentre's side of the connection to
-  Resolve.
-- **Not tested:** anything inside Resolve on a Mac, such as exporting the timeline audio and placing captions.
+### The Mac version is only partly tested
+- **Intel version, tested on an Intel Mac:** installing, opening, transcribing, and CaptionCentre's side of the
+  connection to Resolve.
+- **Apple chip version (M1 or newer):** built, but not run on a Mac yet.
+- **Not tested on either:** anything inside Resolve on a Mac, such as exporting the timeline audio and placing captions.
 - The Resolve version from the **Mac App Store** may block the connection. If CaptionCentre can't connect, try the
   Resolve version from the Blackmagic Design website.
 

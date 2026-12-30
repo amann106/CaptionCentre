@@ -20,7 +20,7 @@ CaptionCentre needs **DaVinci Resolve 21.2** (the free version is fine) and one 
 - **Windows:** 64-bit Windows 10 or Windows 11.
 - **Mac (beta):** macOS 13.4 or later, Apple Silicon or Intel.
 
-**The Mac version is a beta.** It is built and tested automatically on GitHub's Macs (installing, opening and transcribing), but it has **not been tested with DaVinci Resolve on a Mac**. Please [report](https://github.com/amann106/CaptionCentre/issues) what works and what doesn't. The Mac version builds on AutoSubs' Mac code. There is no Linux version.
+**The Mac version is a beta.** The Intel version was tested on an Intel Mac (installing, opening and transcribing). The Apple chip version has **not been run on a Mac yet**. Neither has been tested **with DaVinci Resolve on a Mac**. Please [report](https://github.com/amann106/CaptionCentre/issues) what works and what doesn't. The Mac version builds on AutoSubs' Mac code. There is no Linux version.
 
 ## What's different from AutoSubs
 
